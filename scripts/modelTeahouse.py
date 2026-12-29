@@ -10,7 +10,6 @@ import random
 import tempfile
 from math import cos, pi, sin, sqrt
 from pathlib import Path
-from random import random as rand
 from random import uniform as rnd
 
 import bpy
@@ -204,8 +203,8 @@ def curve(paths, r, m, cyc=False, res=2):
     return obj("Spline", d, mat=m)
 
 
-def ring(p, r, t, m):
-    return lathe(p, [(r + cos(a * pi / 6) * t, sin(a * pi / 6) * t) for a in range(13)], m)
+def ring(p, r, t, m, seg=28):
+    return lathe(p, [(r + cos(a * pi / 6) * t, sin(a * pi / 6) * t) for a in range(13)], m, seg)
 
 
 def terrazzo():
@@ -214,20 +213,22 @@ def terrazzo():
     pts = []
     fs = []
     ind = []
+    # Fill the previously bare area under the table without changing the
+    # random sequence used for the rest of the floor, plants and shadows.
+    infill = random.Random(913)
     for i in range(41700):
         x, y = rnd(-8.15, 8.15), rnd(-8.15, 8.15)
-        if abs(x) < 2.5 and abs(y) < 1.6:
-            continue
-        r = 0.009 + 0.055 * rand() ** 4
-        h = r * rnd(0.4, 1)
+        rng = infill if abs(x) < 2.5 and abs(y) < 1.6 else random
+        r = 0.009 + 0.055 * rng.random() ** 4
+        h = r * rng.uniform(0.4, 1)
         start = len(pts)
-        count = random.randint(4, 7)
+        count = rng.randint(4, 7)
         for k in range(count):
-            a = 2 * pi * k / count + rnd(-0.23, 0.23)
-            u = rnd(0.65, 1.25)
+            a = 2 * pi * k / count + rng.uniform(-0.23, 0.23)
+            u = rng.uniform(0.65, 1.25)
             pts.append((x + u * r * cos(a), y + u * h * sin(a), floor + 0.0009))
         fs.append(tuple(range(start, start + count)))
-        ind.append(random.randrange(7))
+        ind.append(rng.randrange(7))
     o = mesh("Chips", pts, fs)
     for c in [
         (0.057, 0.094, 0.067),
@@ -409,95 +410,98 @@ def stool(x, y, z, r, m):
 
 
 stool(-0.4, 5.67, -1.68, 1.18, sapele)
-stool(5.95, 2.58, -1.08, 1.53, walnut)
-x, y, z = 5.95, 2.58, -1.053
+# Keep the spout below the sightline to the apron at grazing angles.
+tray_x, tray_y, tray_z = 6.16, 2.64, -1.18
+stool(tray_x, tray_y, tray_z, 1.53, walnut)
+# A turned tea boat. A continuous top avoids the moving subpixel stripes
+# of closely spaced bars. Its inner rings pick up the shadows of the cups.
+deck = tray_z + 0.105
+boat = material("Lacquer", (0.155, 0.046, 0.021), 0.35)
 lathe(
-    (x, y, z),
-    [
-        (0, 0.001),
-        (1.21, 0.001),
-        (1.26, 0.025),
-        (1.28, 0.09),
-        (1.27, 0.133),
-        (1.23, 0.145),
-        (1.19, 0.08),
-        (0, 0.072),
-    ],
-    teak,
+    (tray_x, tray_y, tray_z),
+    [(0, 0), (1.19, 0), (1.255, 0.032), (1.295, 0.133), (1.27, 0.172),
+     (1.215, 0.18), (1.175, 0.145), (1.155, 0.105)]
+    + [(i / 10, 0.105) for i in range(11, -1, -1)],
+    boat, 40,
 )
-for i in range(-9, 10):
-    u = 0.117 * i
-    box((x + u, y, z + 0.081), (0.02, 2 * sqrt(1.17**2 - u * u), 0.014), walnut, 0.004)
-for i, j in [(-0.847, -0.45), (-0.31, -0.84), (0.32, -0.844), (0.86, -0.472)]:
+ring((tray_x, tray_y, tray_z + 0.181), 1.242, 0.017, brass, 40)
+
+# Four flared porcelain cups with a single level surface for the tea.
+oolong = material("Oolong", (0.215, 0.061, 0.009), 0.15)
+cups = [(-0.81, -0.424), (-0.295, -0.852), (0.295, -0.852), (0.81, -0.424)]
+for dx, dy in cups:
+    p = (tray_x + dx, tray_y + dy, deck)
     lathe(
-        (x + i, y + j, z + 0.1),
-        [
-            (0, 0),
-            (0.117, 0),
-            (0.133, 0.048),
-            (0.195, 0.128),
-            (0.216, 0.25),
-            (0.204, 0.269),
-            (0.184, 0.26),
-            (0.16, 0.153),
-            (0, 0.078),
-        ],
-        cream,
+        p,
+        [(0, 0), (0.112, 0), (0.117, 0.036), (0.156, 0.066), (0.192, 0.127),
+         (0.214, 0.211), (0.228, 0.25), (0.22, 0.264), (0.199, 0.262),
+         (0.183, 0.225), (0.175, 0.19), (0.135, 0.1), (0, 0.08)],
+        cream, 24,
     )
-    pole(
-        (x + i, y + j, z + 0.265),
-        (x + i, y + j, z + 0.286),
-        0.173,
-        material("Oolong", (0.115, 0.04, 0.004), 0.13),
-    )
-x += 0.08
-y += 0.27
-z += 0.103
+    lathe(p, [(0.18, 0.201), (0.16, 0.196), (0.115, 0.196), (0, 0.196)], oolong, 24)
+
+# Low-bellied celadon pot with a fitted lid and a flared, hollow spout.
+pot_x, pot_y = tray_x + 0.04, tray_y + 0.235
+x, y, z = pot_x, pot_y, deck
 lathe(
     (x, y, z),
-    [
-        (0, 0),
-        (0.329, 0),
-        (0.35, 0.063),
-        (0.445, 0.127),
-        (0.51, 0.29),
-        (0.5, 0.447),
-        (0.391, 0.575),
-        (0.325, 0.614),
-        (0.325, 0.684),
-        (0.304, 0.69),
-        (0.295, 0.67),
-        (0, 0.667),
-    ],
-    jade,
+    [(0, 0), (0.266, 0), (0.286, 0.047), (0.398, 0.085), (0.477, 0.158),
+     (0.521, 0.258), (0.52, 0.357), (0.494, 0.45), (0.439, 0.526),
+     (0.35, 0.592), (0.32, 0.613), (0.321, 0.657), (0.303, 0.673), (0, 0.673)],
+    jade, 36,
 )
 lathe(
     (x, y, z),
-    [
-        (0, 0.7),
-        (0.334, 0.693),
-        (0.332, 0.736),
-        (0.239, 0.79),
-        (0.067, 0.836),
-        (0.109, 0.897),
-        (0.089, 0.954),
-        (0, 0.96),
-    ],
-    jade,
+    [(0, 0.669), (0.321, 0.669), (0.345, 0.685), (0.336, 0.711), (0.27, 0.742),
+     (0.16, 0.767), (0.068, 0.772), (0.058, 0.806), (0.104, 0.847),
+     (0.108, 0.88), (0.079, 0.914), (0.044, 0.923), (0, 0.926)],
+    jade, 32,
 )
-pole((x - 0.34, y, z + 0.37), (x - 0.84, y, z + 0.775), 0.176, jade, 0.085, 24)
+spout = [
+    (0.33, 0.269, 0.177), (0.484, 0.323, 0.157), (0.6, 0.396, 0.118),
+    (0.67, 0.504, 0.096), (0.717, 0.619, 0.081), (0.795, 0.687, 0.08),
+    (0.868, 0.724, 0.093), (0.867, 0.737, 0.07), (0.791, 0.7, 0.051),
+    (0.73, 0.636, 0.043), (0.668, 0.515, 0),
+]
+pts, faces = [], []
+for i, (reach, rise, radius) in enumerate(spout):
+    tilt = [1.13, 1.02, 0.65, 0.45, 0.7, 0.91, 0.91, 0.91, 0.91, 0.7, 0.43][i]
+    for j in range(20):
+        a = j * pi / 10
+        pts.append((x - reach + radius * cos(a) * cos(tilt), y + radius * sin(a),
+                    z + rise + radius * cos(a) * sin(tilt)))
+        if i:
+            k, n = i * 20 + j, i * 20 + (j + 1) % 20
+            faces.append((k - 20, n - 20, n, k))
+nozzle = mesh("Spout", pts, faces, jade, smooth=True)
+nozzle.data.materials.append(material("Spout interior", (0.012, 0.021, 0.014)))
+for face in nozzle.data.polygons:
+    if face.index >= 7 * 20:
+        face.material_index = 1
 curve(
-    [
-        [
-            (x + 0.384 + 0.358 * cos(u * 0.068 - 1.8), y, z + 0.415 + 0.254 * sin(u * 0.068 - 1.8))
-            for u in range(54)
-        ]
-    ],
-    0.056,
-    jade,
-    res=2,
+    [[(x + 0.468 + 0.327 * cos(a * pi / 32), y, z + 0.39 + 0.228 * sin(a * pi / 32))
+      for a in range(-20, 21)]],
+    0.059, jade, res=2,
 )
 
+# The empty node marks the glowing tip in Three.js, even if the stand moves.
+ix, iy, iz = 5.76, 4.98, -1.93
+lathe(
+    (ix, iy, floor),
+    [(0, 0), (0.49, 0), (0.5, 0.095), (0.264, 0.17), (0.123, 0.46),
+     (0.10, 2.18), (0.232, 2.39), (0.59, 2.48), (0.653, 2.53),
+     (0.64, 2.62), (0, 2.62)],
+    walnut, 24,
+)
+lathe(
+    (ix, iy, iz),
+    [(0, 0), (0.221, 0), (0.236, 0.07), (0.351, 0.136), (0.385, 0.251),
+     (0.32, 0.331), (0.265, 0.34), (0.272, 0.396), (0.248, 0.423), (0, 0.413)],
+    green, 24,
+)
+ring((ix, iy, iz + 0.409), 0.26, 0.029, brass)
+tip = V((ix - 0.113, iy + 0.074, iz + 1.215))
+pole((ix, iy, iz + 0.4), tip, 0.023, material("Sandalwood", (0.36, 0.088, 0.027)))
 stool(-5.45, -1.75, -1.81, 1.06, sapele)
 stool(0.58, -4.87, -1.8, 1.13, sapele)
 stool(4.55, -1.55, -1.85, 1.09, sapele)
@@ -575,13 +579,56 @@ bpy.ops.object.bake(
     pass_filter={"DIRECT", "INDIRECT", "DIFFUSE", "GLOSSY", "COLOR"},
     target="VERTEX_COLORS",
 )
+# Smooth only the ceramic glaze. A raw glossy bake produces isolated
+# hot vertices on the lip, spout and handle that sparkle during the orbit.
+baked = [V(c.color[:3]) for c in colors.data]
+surfaces = [None] * len(baked)
+for face in props.data.polygons:
+    surface = props.data.materials[face.material_index]
+    for i in face.vertices:
+        surfaces[i] = surface
+neighbors = [[] for _ in baked]
+for edge in props.data.edges:
+    a, b = edge.vertices
+    if surfaces[a] in (jade, cream):
+        neighbors[a].append(b)
+        neighbors[b].append(a)
+for _ in range(2):
+    baked = [
+        color.lerp(sum((baked[k] for k in adjacent), V()) / len(adjacent), 0.54)
+        if adjacent else color
+        for color, adjacent in zip(baked, neighbors)
+    ]
+
 # Roll off highlights into the same display range as the AgX walls.
 scene.cycles.samples = density
 # Vary only the illumination over broad seats. Procedural wood grain
 # sampled sparsely at the rim would otherwise streak toward the centre.
 for i, c in enumerate(colors.data):
-    rgb = c.color[:3]
+    rgb = baked[i]
     p = props.data.vertices[i].co
+    if surfaces[i] in (jade, cream):
+        # Broad window reflection on the rounded glaze.
+        n = props.data.vertices[i].normal
+        light = max(0, n.dot(V((-0.67, -0.36, 0.65)))) ** 38
+        rgb = rgb * 1.12 + V((0.5, 0.53, 0.48)) * light
+    elif surfaces[i] == oolong:
+        # The tea darkens towards the centre. Keep coincident vertices
+        # at the axis identical so a triangle fan can't show through.
+        u, v = min(((p.x - tray_x - dx, p.y - tray_y - dy) for dx, dy in cups),
+                   key=lambda q: math.hypot(*q))
+        depth = min(1, math.hypot(u, v) / 0.16)
+        glint = 0.21 * math.exp(-((u + 0.06)**2 + (v - 0.124)**2) / 0.002)
+        rgb = (0.053 + 0.105 * depth + glint, 0.012 + 0.029 * depth + glint, 0.004 + glint)
+        if p.z > deck + 0.2:
+            rgb = (0.048, 0.012, 0.003)
+    elif surfaces[i] == boat and abs(p.z - deck) < 0.001:
+        # Soft contacts under the foot of each cup and the teapot.
+        u, v = p.x - tray_x, p.y - tray_y
+        d = min(math.hypot(u - dx, v - dy) - 0.115 for dx, dy in cups)
+        d = min(d, math.hypot(p.x - pot_x, p.y - pot_y) - 0.31)
+        light = (1 - 0.81 * math.exp(-max(0, d) * 10)) * (0.96 + 0.04 * sin(v * 18 + u))
+        rgb = (0.19 * light, 0.057 * light, 0.018 * light)
     # Broad blades are only one face thick. Let the sun through from behind.
     if rgb[1] > rgb[0] * 1.5 and rgb[1] > rgb[2] * 1.5 and p.z > -2.5:
         rgb = tuple(value * 1.6 for value in rgb)
@@ -705,6 +752,7 @@ for c, value in zip(shade.data, light_levels):
 props.data.materials.clear()
 shell.select_set(True)
 props.select_set(True)
+obj("IncenseTip", None, tip).select_set(True)
 bpy.ops.export_scene.gltf(
     filepath=str(out / "teahouse.glb"),
     export_format="GLB",

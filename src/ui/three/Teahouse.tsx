@@ -2,8 +2,8 @@ import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import { useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-
 import { sceneMode } from "../sceneMode";
+import { Incense } from "./Incense";
 
 const base = `${import.meta.env.BASE_URL ?? "/"}morning/teahouse`;
 const model = `${base}.glb`;
@@ -18,6 +18,7 @@ function bakedRoom(source: THREE.Group, texture: THREE.Texture) {
   const room = new THREE.Scene();
   room.background = new THREE.Color("#192521");
   texture.flipY = false;
+  texture.anisotropy = 4;
   texture.colorSpace = THREE.SRGBColorSpace;
   const plaster = new THREE.MeshBasicMaterial({
     map: texture,
@@ -36,6 +37,7 @@ function bakedRoom(source: THREE.Group, texture: THREE.Texture) {
   room.add(copy);
   return {
     room,
+    tip: copy.getObjectByName("IncenseTip")?.position,
     dispose() {
       plaster.dispose();
       furniture.dispose();
@@ -68,7 +70,13 @@ const fragmentShader = `
   }
 `;
 
-export function Teahouse({ preview }: { preview: boolean }) {
+export function Teahouse({
+  preview,
+  animate,
+}: {
+  preview: boolean;
+  animate: boolean;
+}) {
   const { scene } = useLoader(GLTFLoader, model);
   const texture = useLoader(THREE.TextureLoader, atlas);
   const interior = useMemo(() => bakedRoom(scene, texture), [scene, texture]);
@@ -76,7 +84,7 @@ export function Teahouse({ preview }: { preview: boolean }) {
   const { target, lastView } = useMemo(() => {
     const scale = Math.min(
       1,
-      (preview ? 280 : 720) / Math.max(width, height, 1),
+      (preview ? 280 : 960) / Math.max(width, height, 1),
     );
     const target = new THREE.WebGLRenderTarget(
       Math.max(1, Math.round(width * scale)),
@@ -89,7 +97,7 @@ export function Teahouse({ preview }: { preview: boolean }) {
     () => ({
       room: { value: target.texture },
       radius: {
-        value: new THREE.Vector2(0.81 / target.width, 0.81 / target.height),
+        value: new THREE.Vector2(0.58 / target.width, 0.58 / target.height),
       },
     }),
     [target],
@@ -109,15 +117,20 @@ export function Teahouse({ preview }: { preview: boolean }) {
     lastView.copy(view);
   });
   return (
-    <mesh frustumCulled={false} renderOrder={100}>
-      <planeGeometry args={[2, 2]} />
-      <shaderMaterial
-        depthWrite={false}
-        toneMapped={false}
-        vertexShader={vertexShader}
-        fragmentShader={fragmentShader}
-        uniforms={uniforms}
-      />
-    </mesh>
+    <>
+      <mesh frustumCulled={false} renderOrder={100}>
+        <planeGeometry args={[2, 2]} />
+        <shaderMaterial
+          depthWrite={false}
+          toneMapped={false}
+          vertexShader={vertexShader}
+          fragmentShader={fragmentShader}
+          uniforms={uniforms}
+        />
+      </mesh>
+      {animate && !preview && interior.tip ? (
+        <Incense tip={interior.tip} />
+      ) : null}
+    </>
   );
 }

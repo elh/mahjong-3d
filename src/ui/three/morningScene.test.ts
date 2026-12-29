@@ -20,15 +20,16 @@ import {
   tileFace,
 } from "./tileInstances";
 
+async function loadTeahouse() {
+  const file = Bun.file(
+    new URL("../../../public/morning/teahouse.glb", import.meta.url),
+  );
+  return new GLTFLoader().parseAsync(await file.arrayBuffer(), "");
+}
+
 describe("Morning in Taipei", () => {
   test("the teahouse has one textured shell and one lit furniture mesh", async () => {
-    const file = Bun.file(
-      new URL("../../../public/morning/teahouse.glb", import.meta.url),
-    );
-    const { scene } = await new GLTFLoader().parseAsync(
-      await file.arrayBuffer(),
-      "",
-    );
+    const { scene } = await loadTeahouse();
     const meshes: THREE.Mesh[] = [];
     scene.traverse((object) => {
       if (object instanceof THREE.Mesh) meshes.push(object);
@@ -41,6 +42,34 @@ describe("Morning in Taipei", () => {
     expect(props.geometry.hasAttribute("color")).toBe(true);
     expect(new THREE.Box3().setFromObject(shell).min.y).toBeCloseTo(-4.55);
     expect(props.geometry.index!.count / 3).toBeLessThan(30000);
+  });
+
+  test("the tea set, incense and plants clear the lowest orbit", async () => {
+    const { scene } = await loadTeahouse();
+    const tip = scene.getObjectByName("IncenseTip")!.position;
+    const props = scene.getObjectByName("Furniture") as THREE.Mesh;
+    const vertices = props.geometry.getAttribute("position");
+    // At the shallowest desktop angle, the furthest zoom is the tightest
+    // sightline. Use the apron corner radius to cover all azimuths.
+    const radius = Math.hypot(3.25, 3.255);
+    const bottom = -0.765;
+    const angle = Math.PI / 2.35;
+    const slope =
+      (cameraTarget[1] + 10.4 * Math.cos(angle) - bottom) /
+      (10.4 * Math.sin(angle) - radius);
+    const point = new THREE.Vector3();
+    let clearance = Infinity;
+    let tipDistance = Infinity;
+    for (let i = 0; i < vertices.count; i++) {
+      point.fromBufferAttribute(vertices, i);
+      tipDistance = Math.min(tipDistance, point.distanceTo(tip));
+      const outside = Math.hypot(point.x, point.z) - radius;
+      if (outside > 0) {
+        clearance = Math.min(clearance, bottom + outside * slope - point.y);
+      }
+    }
+    expect(tipDistance).toBeLessThan(0.001);
+    expect(clearance).toBeGreaterThan(0);
   });
 
   test("the flip keeps all eight rim corners in frame from every seat", () => {

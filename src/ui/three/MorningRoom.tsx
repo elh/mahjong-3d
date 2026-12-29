@@ -128,7 +128,9 @@ export function MorningRoom({
   return (
     <TableContext.Provider value={table}>
       <color attach="background" args={["#192521"]} />
-      {sceneMode === "teahouse" ? <Teahouse preview={preview} /> : null}
+      {sceneMode === "teahouse" ? (
+        <Teahouse preview={preview} animate={animateDaylight} />
+      ) : null}
       <ambientLight color="#ffeedf" intensity={settings.ambientIntensity} />
       <hemisphereLight
         color="#c8e4ff"
