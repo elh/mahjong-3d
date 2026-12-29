@@ -317,7 +317,7 @@ light("AREA", (5.9, 5.9, 1.8), (5.6, 2, -1), 56, (0.84, 0.93, 1), 2.0)
 building_props = True
 
 
-def fern(x, y, z, scale):
+def fern(x, y, z, scale, max_rise=2.15):
     p = V((x, y, z))
 
     def place(u, v, w):
@@ -348,7 +348,7 @@ def fern(x, y, z, scale):
         d = V((sin(angle), cos(angle), 0))
         t = V((-cos(angle), sin(angle), 0))
         reach = rnd(0.66, 2.1)
-        ht = rnd(1.1, 2.15) * (2.66 - reach)
+        ht = rnd(1.1, max_rise) * (2.66 - reach)
         drop = rnd(0.9, 1.83) * reach
         w = rnd(0.105, 0.296)
         pts = []
@@ -373,7 +373,9 @@ def fern(x, y, z, scale):
         mesh("Frond", pts, faces, random.choice(leafmats), smooth=True)
 
 
-fern(-4.91, 5.36, floor, 1.38)
+# The room is composited behind the playing surface. Keep the wide fern
+# below the sightline to the bottom of the apron at the lowest orbit.
+fern(-5.18, 5.23, floor, 1.25, max_rise=1.6)
 seats = []
 
 
