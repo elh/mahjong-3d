@@ -32,6 +32,18 @@ const coordinates = `
   varying vec3 vRoom;
 `;
 
+const tileVaryings = `
+  varying vec3 vCell;
+  varying vec3 vRight;
+  varying vec3 vDown;
+`;
+
+const tileFrame = `
+  vCell = faceCell;
+  vRight = mat3(modelViewMatrix) * instanceMatrix[0].xyz;
+  vDown = mat3(modelViewMatrix) * instanceMatrix[2].xyz;
+`;
+
 const projectedSun = `
   vec2 pane = (vRoom.xz - vRoom.y * sunSlope) * .1 + .5;
   float windowLight = texture2D(daylight, pane).r;
@@ -48,7 +60,7 @@ const daylightLights = THREE.ShaderChunk.lights_fragment_begin.replace(
    #endif`,
 );
 
-type Finish = "ivory" | "baize" | "maple" | "terrazzo";
+type Finish = "ivory" | "baize" | "maple";
 
 export function morningMaterial(
   finish: Finish,
@@ -65,10 +77,9 @@ export function morningMaterial(
 ) {
   const material = new THREE.MeshStandardMaterial({
     roughness: {
-      ivory: polished ? 0.175 : 0.59,
+      ivory: polished ? 0.26 : 0.59,
       maple: 0.35,
       baize: 0.96,
-      terrazzo: 0.96,
     }[finish],
     envMapIntensity: finish === "ivory" ? settings.handFaceFillIntensity : 0.2,
   });
@@ -89,14 +100,14 @@ export function morningMaterial(
         "#include <common>",
         `#include <common>
         ${coordinates}
-        ${tile ? "attribute vec2 faceCell; varying vec2 vCell;" : ""}`,
+        ${tile ? `attribute vec3 faceCell;${tileVaryings}` : ""}`,
       )
       .replace(
         "#include <project_vertex>",
         `#include <project_vertex>
         vLocal = position;
         vRoom = cameraPosition + (mvPosition.xyz * mat3(viewMatrix));
-        ${tile ? "vCell = faceCell;" : ""}`,
+        ${tile ? tileFrame : ""}`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -107,9 +118,12 @@ export function morningMaterial(
         uniform sampler2D surfaceMap;
         uniform sampler2D sealMap;
         uniform vec2 sunSlope;
-        ${tile ? "varying vec2 vCell;" : ""}`,
+        ${tile ? tileVaryings : ""}`,
       )
-      .replace("#include <map_fragment>", projectedSun + surfaces[finish])
+      .replace(
+        "#include <map_fragment>",
+        projectedSun + surfaces[finish] + (tile && polished ? engraving : ""),
+      )
       .replace("#include <lights_fragment_begin>", daylightLights)
       .replace(
         "#include <roughnessmap_fragment>",
@@ -117,7 +131,7 @@ export function morningMaterial(
       )
       .replace(
         "#include <normal_fragment_maps>",
-        tile && polished ? engraving : "",
+        tile && polished ? "normal = normalize(normal + bevel);" : "",
       )
       .replace(
         "#include <lights_fragment_maps>",
@@ -137,22 +151,21 @@ export function morningMaterial(
 
 const surfaces = {
   ivory: `
-    // Moulded amber cap below the narrow recessed glue line.
-    float back = 1.0 - smoothstep(-.0316,-.0305,vLocal.y);
+    // Same 18% green layer as the original tile. The seam in the mould
+    // runs through the centre of this colour transition.
+    float back = 1. - smoothstep(-.0485,-.0475,vLocal.y);
     float edge = max(abs(vLocal.x)/.1095,abs(vLocal.z)/.1495);
-    float rim = smoothstep(.71,1.,edge);
+    float rim = smoothstep(.78,1.,edge);
     float border = smoothstep(.055,.075,abs(vLocal.y));
-    float joint = 1. - smoothstep(.0006,.0026,abs(vLocal.y+.031));
-    vec3 resin = mix(vec3(.99,.857,.626), vec3(.78,.501,.263), rim * .36);
-    vec3 honey = mix(vec3(.59,.141,.005), vec3(.98,.358,.021), rim*.48+border*.18);
-    vec3 shell = mix(resin,honey,back) * (1. - .26*joint);
-
-    // Glyphs are recessed in the solid surface, with one padded atlas cell
-    // per face. The last cell is blank for a concealed draw.
+    vec3 ivory = vec3(.94,.903,.824);
+    vec3 jade = mix(vec3(.003,.198,.072),vec3(.011,.258,.112),rim*.6);
+    vec3 shell = mix(ivory,jade,back);
     vec2 faceUv = vec2(vLocal.x/.219,vLocal.z/.299) + .5;
-    vec4 paint = texture2D(surfaceMap,(vCell + faceUv) / vec2(${atlasColumns}.,${atlasRows}.));
-    float ink = smoothstep(.064,.073,vLocal.y)*min(1.,paint.a*1.27);
-    vec3 pigment = paint.rgb * vec3(1.18,1.03,1.02) + vec3(.004,.005,.004);
+    const vec2 grid = vec2(${atlasColumns}.,${atlasRows}.);
+    vec2 uvFace = (vCell.xy + faceUv) / grid;
+    vec4 paint = texture2D(surfaceMap,uvFace);
+    float ink = smoothstep(.069,.074,vLocal.y) * min(1.,paint.a*1.15);
+    vec3 pigment = min(vec3(1.), paint.rgb / max(.03, paint.a));
     diffuseColor.rgb = mix(shell,pigment,ink);
   `,
   baize: `
@@ -163,14 +176,12 @@ const surfaces = {
     float mottling = max(.25,1.+lint*1.17+grain*1.09+nap*.48);
     float toRail = 3.24-max(abs(p.x),abs(p.y));
     float edgeShade = 1.-.52*exp(-max(toRail,0.)*16.);
-    vec3 wool = vec3(.106,.208,.193);
-    // The original Huang mark is a muted impression in the nap.
-    vec2 stamp = (p-vec2(0.,.58))*vec2(1.,-1.)/.33;
-    float glyph = texture2D(sealMap,clamp(stamp+.5,0.,1.)).a*4.55;
-    float box = max(abs(stamp.x),abs(stamp.y));
-    float line = 1.-smoothstep(.007,.026,abs(box-.398));
-    float mark = max(line,glyph)*(.59+grain);
-    diffuseColor.rgb = mix(wool,vec3(.45,.058,.017),mark)*mottling*edgeShade;
+    vec3 wool = vec3(.085,.2,.163);
+    // White pigment follows the wool nap and receives the tile shadows.
+    vec2 stamp = (p-vec2(0.,.58))*vec2(1.,-1.)/.70;
+    float mark = texture2D(sealMap,clamp(stamp+.5,0.,1.)).a;
+    vec3 thread = mix(wool,vec3(.95,.95,.92),mark);
+    diffuseColor.rgb = thread * mottling * edgeShade;
     if (vLocal.y < -.012) diffuseColor.rgb = vec3(.23,.078,.032)*mottling;
   `,
   maple: `
@@ -185,81 +196,85 @@ const surfaces = {
     diffuseColor.rgb = mix(maple,vec3(.42,.029,.008),accent) * (1.-.41*mitre);
     diffuseColor.rgb *= .62+.38*smoothstep(-.2,.095,vLocal.y);
   `,
-  terrazzo: `
-    vec2 p = vRoom.xz;
-    vec3 stone = texture2D(surfaceMap,p*.113).rgb;
-    stone = mix(stone,vec3(.38,.29,.20),.26);
-    float under = smoothstep(3.,6.,max(abs(p.x),abs(p.y)));
-    diffuseColor.rgb = stone * (.17+.44*under);
-    windowRadiance = .075 + .42*windowLight;
-  `,
 };
 
 const roughness = {
-  ivory: "roughnessFactor += .43*ink + .052*back;",
+  ivory: "roughnessFactor += .43*ink + .115*back;",
   baize: "",
   maple: "roughnessFactor += .18*(.5-rings);",
-  terrazzo: "",
 };
 
-// A screen-space height derivative keeps the engraved lip aligned to each
-// turning tile. No separate alpha plane or fixed-step parallax march.
+// Trace the original artwork into the face, using atlas alpha for depth.
+// Evaluate gradients before branching so mip levels stay stable under motion.
+// Only visible ink needs a ray. The table, backs and ivory bypass the trace.
 const engraving = `
-  vec3 dx = dFdx(-vViewPosition);
-  vec3 dy = dFdy(-vViewPosition);
-  vec3 across = cross(dy,normal);
-  vec3 along = cross(normal,dx);
-  float det = dot(dx,across);
-  vec3 grad = dFdx(ink)*across+dFdy(ink)*along;
-  normal = normalize(normal + .00094 * grad * sign(det)/max(abs(det),1e-8));
+  vec3 bevel = vec3(0.);
+  vec2 du = dFdx(uvFace), dv = dFdy(uvFace);
+  if (ink > .02 && vCell.z > 0.) {
+    vec3 eye = normalize(vViewPosition);
+    vec2 slope = vec2(dot(eye,vRight),dot(eye,vDown)) /
+      max(.32, dot(eye,cross(vDown,vRight)));
+    vec2 ray = -clamp(slope,vec2(-2.4),vec2(2.4))*vCell.z*vec2(.82,.86);
+    vec2 stepUv = ray / (grid * 6.);
+    vec2 hit = uvFace;
+    vec4 floorPaint = paint;
+    float layer = 0.;
+    for (int i=0; i<6; ++i) {
+      if (layer >= floorPaint.a) break;
+      hit += stepUv;
+      layer += 1./6.;
+      floorPaint = textureGrad(surfaceMap,hit,du,dv);
+    }
+
+    // A wider engraved wall becomes visible as a tile tips away.
+    float wall = (1.-smoothstep(.05,.58,floorPaint.a)) *
+        smoothstep(.0,.75,1.-layer);
+    vec3 enamel = floorPaint.rgb / max(.03,floorPaint.a);
+    vec3 well = mix(pigment,enamel,.55*smoothstep(.2,.8,floorPaint.a));
+    well = mix(well,pigment*.32 + .006,wall);
+
+    vec3 radius = vec3(vec2(2.) / vec2(textureSize(surfaceMap,0)),0.);
+    float left  = textureGrad(surfaceMap,uvFace-radius.xz,du,dv).a;
+    float right = textureGrad(surfaceMap,uvFace+radius.xz,du,dv).a;
+    float up    = textureGrad(surfaceMap,uvFace-radius.zy,du,dv).a;
+    float down  = textureGrad(surfaceMap,uvFace+radius.zy,du,dv).a;
+    vec2 grad = vec2(right-left,down-up);
+    float inner = max(0.,paint.a-min(min(left,right),min(up,down)));
+    bevel = (vRight*grad.x + vDown*grad.y) * (vCell.z * 26.) * ink;
+    well *= 1.-.24*inner-.12*length(grad);
+    diffuseColor.rgb = mix(shell,well,ink);
+  }
 `;
 
 const finishing = {
   ivory: `
-    // Short-path scattering at the bevel and warm bounce just above the cloth.
-    // The matte paint in the recess reflects far less than the polished
-    // shoulder. Keep window glints on the moving rim, away from the glyphs.
-    float dry = smoothstep(.0,.62,ink);
-    float gloss = mix(.09,1.52,rim*border) * (1.-.94*dry);
+    // The enamel stays matte. The lacquer picks up the bright edge of the
+    // window as the player or the camera moves past the tile.
+    float gloss = mix(.17,mix(1.14,.48,back),rim*border) * (1.-.90*ink);
     outgoingLight -= totalSpecular*(1.-gloss);
-    float foot = smoothstep(.0,.10,vRoom.y);
     vec3 n = inverseTransformDirection(normal,viewMatrix);
-    float lip = 1.-smoothstep(.006,.037,.075-abs(vLocal.y));
-    float seamOcclusion = 1.-.37*rim*lip*(1.-abs(n.y));
-    float cheek = smoothstep(.78,1.,abs(vLocal.x)/.1095);
-    float soften = 1.-.18*cheek*(1.-abs(n.y));
-    // The dark inner wall of the cap is visible behind its clear edge.
-    float cap = smoothstep(.07,.075,-vLocal.y);
-    float meniscus = smoothstep(.63,.92,edge)*(1.-smoothstep(.89,1.,edge));
-    outgoingLight *= mix(1.,1.-.19*meniscus,cap);
-    outgoingLight *= seamOcclusion*soften;
-    // The lower shoulder of a second-story tile sits in the shade of its neighbour.
-    float onStack = smoothstep(.14,.19,vRoom.y)*(1.-smoothstep(.21,.24,vRoom.y));
-    outgoingLight *= 1.-.33*onStack*smoothstep(.03,.069,vLocal.y)*rim;
-    float side = rim*(1.-border);
-    outgoingLight += side*(1.-back)*vec3(.075,.04,.012)*(1.-foot);
-    outgoingLight *= 1.-.34*rim*(1.-smoothstep(-.075,-.042,vLocal.y))*(1.-cap);
-    outgoingLight += vec3(.14,.05,.002)*rim*cap*(.61+windowLight);
-    outgoingLight += vec3(.075,.036,.013)*(1.-back)*(1.-ink)*max(0.,n.y);
-    outgoingLight *= 1.-ink*.09;
-    float gleam = smoothstep(.48,.95,rim)*border;
-    // A broad window reflection travelling along the rounded bevel.
     vec3 r = reflect(normalize(vRoom-cameraPosition), n);
     float sky = smoothstep(.90,.997, dot(r,normalize(vec3(-.83,.54,-.22))));
     float sill = smoothstep(.875,.99,dot(r,normalize(vec3(.43,.48,-.78))));
-    outgoingLight += gleam*(1.-ink)*(vec3(.077,.048,.022)*(.18+windowLight) +
-        vec3(1.05,1.01,.94)*(sky+.63*sill)*(.68+windowLight));
-    outgoingLight += (1.-ink)*back*vec3(.051,.015,.001)*(.4+windowLight);
-    float wrap = (.014+.07*windowLight) * (.18 + .82*rim);
-    outgoingLight += wrap * mix(vec3(.97,.51,.15),vec3(1.,.29,.009),back) * (1.-ink);
-    outgoingLight *= mix(vec3(.51,.37,.29),vec3(1.),foot);
+    float gleam = smoothstep(.48,.95,rim)*border*(1.-.58*back);
+    outgoingLight += gleam*(1.-ink)*vec3(.91,.92,.91)*(sky+.63*sill)*(.62+windowLight);
+
+    // Soft bounce from the felt at the base of each moulding. Attenuate
+    // the shoulders facing the adjacent tiles, leaving the face clear.
+    float shoulder = smoothstep(.041,.075,abs(vLocal.y));
+    float side = 1.-abs(n.y);
+    float corner = smoothstep(.77,1.,min(abs(vLocal.x)/.1095,abs(vLocal.z)/.1495));
+    float above = smoothstep(0.,.085,vRoom.y);
+    outgoingLight += (1.-ink)*mix(vec3(.054,.066,.08),vec3(.001,.017,.007),back);
+    outgoingLight *= 1.-rim*side*(.33*shoulder+.24*corner);
+    outgoingLight *= 1.-.26*side*(1.-above);
+    outgoingLight += gleam * mix(vec3(.054,.051,.047),vec3(.004,.051,.029),back);
   `,
   baize: `
     // Long warm light catches the tips of the wool fibres.
     outgoingLight += (.004 + .026*windowLight)*vec3(.72,.87,.86)*mottling*edgeShade;
-    outgoingLight += reflectedLight.directDiffuse * windowLight * vec3(1.42,.49,-.02) * (1.+grain+lint);
+    outgoingLight += reflectedLight.directDiffuse * windowLight * vec3(1.42,.49,-.02) * (1.+grain+lint) * (1.-mark);
     outgoingLight *= 1.-.16*smoothstep(2.48,3.32,max(abs(p.x),abs(p.y)));
   `,
   maple: "",
-  terrazzo: "",
 };

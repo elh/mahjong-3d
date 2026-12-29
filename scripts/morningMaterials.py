@@ -53,9 +53,11 @@ ripple = .014*noise(24)+.012*noise(69)+.009*noise(205)
 u = across + ripple
 def edge(x,d=.078):
     return .5+.5*np.tanh(x/d)
-sun = edge(u+1.20)*edge(1.28-u)
-sun -= .86*edge(u-.74,.055)*edge(.895-u,.055)
-sun += .53*edge(u+1.51)*edge(-1.34-u)
+# Widen the opening without stretching the foliage or frame members.
+left, right = -1.61, 1.70
+sun = edge(u-left)*edge(right-u)
+sun -= .86*edge(u-right+.54,.055)*edge(right-.385-u,.055)
+sun += .53*edge(u-left+.31)*edge(left-.14-u)
 sun *= edge(3.0-along-.29*u,.23) * edge(along+3.75+.3*u,.16)
 sun *= 1-.60*edge(along+.29*u+2.44)*edge(-along-.29*u-2.19)
 canopy = Image.new('L',(N,N))
@@ -78,25 +80,6 @@ sun *= (1-1.16*foliage)*caustic
 # Refraction from the embossed glass in the upper sash.
 sheen = abs(noise(42) + .4*noise(116))
 sun *= .82 + .28*np.exp(-sheen*1.8) + .082*noise(58) + .082*noise(160)
-sun += .24*edge(u-1.25)*edge(1.88-u)*edge(along+3.1,.5)*edge(.05-along,.27)*(1-foliage)
-sun += .31*edge(-u-1.6)*edge(u+2.2)*edge(along-1.8,.5)
+sun += .24*edge(u-right+.03)*edge(right+.60-u)*edge(along+3.1,.5)*edge(.05-along,.27)*(1-foliage)
+sun += .31*edge(left-.40-u)*edge(u-left+1.)*edge(along-1.8,.5)
 mono(sun).save(out/'sun.jpg',quality=93)
-
-# Polished terrazzo in the distance. Soft focus is baked into the chips.
-floor = Image.new('RGB',(N,N),'#c9bba7')
-pen=ImageDraw.Draw(floor)
-chips=['#f0dec1','#eddfc0','#9b9380','#e1d4c3','#928d7e','#564d42','#81958e','#ab6449','#f7eddc']
-for i in range(6400):
-    cx,cy = rng.uniform(0,N,2)
-    radius = rng.uniform(2,16)
-    angles = sorted(rng.uniform(0,pi*2,rng.integers(5,10)))
-    points = [(cx+radius*cos(t)*rng.uniform(.6,1.1),cy+radius*sin(t)*rng.uniform(.6,1.2)) for t in angles]
-    color=rng.choice(chips)
-    for dx in ([0,N] if cx<20 else [0,-N] if cx>N-20 else [0]):
-        for dy in ([0,N] if cy<20 else [0,-N] if cy>N-20 else [0]):
-            pen.polygon([(xx+dx,yy+dy) for xx,yy in points],fill=color)
-# Filter across each repeat boundary to keep the defocus continuous.
-pad = 32
-wrapped = Image.fromarray(np.pad(np.asarray(floor), ((pad,pad),(pad,pad),(0,0)), mode='wrap'))
-stone = wrapped.filter(ImageFilter.GaussianBlur(7)).crop((pad,pad,pad+N,pad+N))
-stone.resize((512,512)).save(out/'terrazzo.jpg',quality=87)

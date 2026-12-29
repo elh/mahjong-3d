@@ -16,9 +16,7 @@ import { TileBatch } from "./TileBatch";
 const root = `${import.meta.env.BASE_URL ?? "/"}morning/`;
 const modelUrl = `${root}table.glb`;
 const probeUrl = `${root}window.hdr`;
-const maps = ["sun", "wool", "maple", "terrazzo"].map(
-  (name) => `${root}${name}.jpg`,
-);
+const maps = ["sun", "wool", "maple"].map((name) => `${root}${name}.jpg`);
 if (typeof document !== "undefined") {
   useLoader.preload(GLTFLoader, modelUrl);
   useLoader.preload(HDRLoader, probeUrl);
@@ -75,25 +73,23 @@ export function MorningRoom({
 }) {
   const { scene } = useLoader(GLTFLoader, modelUrl);
   const probe = useLoader(HDRLoader, probeUrl);
-  const [sun, wool, maple, terrazzo] = useLoader(THREE.TextureLoader, maps);
+  const [sun, wool, maple] = useLoader(THREE.TextureLoader, maps);
   const bounce = useRef<THREE.DirectionalLight>(null);
   const finishes = useMemo(() => {
-    for (const texture of [wool, maple, terrazzo]) {
+    for (const texture of [wool, maple]) {
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
       texture.anisotropy = 4;
     }
-    terrazzo.colorSpace = THREE.SRGBColorSpace;
     probe.mapping = THREE.EquirectangularReflectionMapping;
     const materials = {
       tile: morningMaterial("ivory", settings, sun, atlas, { polished }),
       felt: morningMaterial("baize", settings, sun, wool, { seal }),
       rail: morningMaterial("maple", settings, sun, maple),
-      floor: morningMaterial("terrazzo", settings, sun, terrazzo),
     };
     if (settings.environment)
       for (const material of Object.values(materials)) material.envMap = probe;
     return materials;
-  }, [sun, atlas, polished, wool, maple, seal, terrazzo, probe, settings]);
+  }, [sun, atlas, polished, wool, maple, seal, probe, settings]);
   useEffect(
     () => () => {
       for (const material of Object.values(finishes)) material.dispose();
@@ -115,7 +111,7 @@ export function MorningRoom({
   const resolution = preview ? 1024 : 2048;
   return (
     <TableContext.Provider value={table}>
-      <color attach="background" args={["#b4aa91"]} />
+      <color attach="background" args={["#192521"]} />
       <ambientLight color="#ffeedf" intensity={settings.ambientIntensity} />
       <hemisphereLight
         color="#c8e4ff"
@@ -143,13 +139,6 @@ export function MorningRoom({
         color="#ffebd5"
         intensity={settings.cameraFillIntensity}
       />
-      <mesh
-        rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, -2.7, 0]}
-        material={finishes.floor}
-      >
-        <planeGeometry args={[90, 90]} />
-      </mesh>
       <TileBatch
         geometry={geometry(scene, "Ivory")}
         material={finishes.tile}

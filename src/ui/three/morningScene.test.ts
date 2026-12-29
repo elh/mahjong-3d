@@ -3,13 +3,18 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { createTileSet } from "../../sim/tiles";
 import { tileImage } from "../tileImages";
-import { tileSize } from "./tableLayout";
+import {
+  playerRevealedHandPosition,
+  playerWinningTilePosition,
+  tileSize,
+} from "./tableLayout";
 import {
   atlasColumns,
   atlasRows,
   blankCell,
   faceCells,
   packTiles,
+  tileFace,
 } from "./tileInstances";
 
 describe("Morning in Taipei", () => {
@@ -20,6 +25,31 @@ describe("Morning in Taipei", () => {
     expect(blankCell).toBeLessThan(atlasColumns * atlasRows);
     for (const tile of deck) {
       expect(faceCells.get(tileImage(tile))).toBeLessThan(blankCell);
+    }
+  });
+
+  test("engraving uses a shallow cut for dots and none for a hidden face", () => {
+    for (const tile of createTileSet()) {
+      const dots = tile.kind.category === "suited" && tile.kind.suit === "dots";
+      expect(tileFace(tile, true)).toEqual({
+        cell: faceCells.get(tileImage(tile))!,
+        depth: dots ? 0.017 : 0.028,
+      });
+      expect(tileFace(tile, false)).toEqual({ cell: blankCell, depth: 0 });
+    }
+  });
+
+  test("a revealed hand starts the flip clear of all four rails", () => {
+    for (const player of [0, 1, 2, 3] as const) {
+      const row = Array.from({ length: 16 }, (_, i) =>
+        playerRevealedHandPosition(player, i, 16),
+      );
+      row.push(playerWinningTilePosition(player, 16));
+      for (const [x, , z] of row) {
+        expect(
+          Math.max(Math.abs(x), Math.abs(z)) + tileSize.depth / 2,
+        ).toBeLessThan(3.24);
+      }
     }
   });
 
@@ -65,15 +95,15 @@ describe("Morning in Taipei", () => {
     hand.updateMatrixWorld();
     body.updateMatrixWorld();
     const order = new Map([
-      [moving, blankCell],
-      [landed, 10],
+      [moving, { cell: blankCell, depth: 0 }],
+      [landed, { cell: 10, depth: 0.017 }],
     ]);
     const batch = new THREE.InstancedMesh(
       new THREE.BoxGeometry(),
       new THREE.MeshBasicMaterial(),
       2,
     );
-    const cells = new THREE.InstancedBufferAttribute(new Float32Array(4), 2);
+    const cells = new THREE.InstancedBufferAttribute(new Float32Array(6), 3);
     const world = new THREE.Matrix4();
     packTiles(order, batch, cells);
     expect(batch.count).toBe(1);
@@ -87,6 +117,7 @@ describe("Morning in Taipei", () => {
     packTiles(order, batch, cells);
     expect(batch.count).toBe(1);
     expect([cells.getX(0), cells.getY(0)]).toEqual([2, 1]);
+    expect(cells.getZ(0)).toBeCloseTo(0.017);
     batch.getMatrixAt(0, world);
     expect(world.elements[12]).toBeCloseTo(-0.5);
     body.visible = false;

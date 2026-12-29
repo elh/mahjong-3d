@@ -85,6 +85,8 @@ export const tileSize = {
 
 const tableY = tileSize.height / 2 + 0.01;
 const handRadius = 3.12;
+// Keep the same clearance to the rail as the upright hand when it lays flat.
+const revealRadius = handRadius - (tileSize.depth - tileSize.height) / 2;
 const playerAuxiliaryRadius = handRadius - tileSize.depth - 0.1;
 const playerAuxiliaryGap = tileSize.width * 0.5;
 const playerAuxiliaryRightInset = 0;
@@ -290,7 +292,7 @@ export function playerRevealedHandPosition(
   index: number,
   total: number,
 ): Vec3 {
-  return playerRowPosition(player, index, total, handRadius, 0);
+  return playerRowPosition(player, index, total, revealRadius, 0);
 }
 
 export function playerWinningTilePosition(
@@ -304,9 +306,9 @@ export function playerWinningTilePosition(
       ? 0
       : ((revealedHandCount - 1) / 2 + 2) * tileSize.width;
   return [
-    forward[0] * handRadius + right[0] * rightOffset,
+    forward[0] * revealRadius + right[0] * rightOffset,
     tableY,
-    forward[2] * handRadius + right[2] * rightOffset,
+    forward[2] * revealRadius + right[2] * rightOffset,
   ];
 }
 

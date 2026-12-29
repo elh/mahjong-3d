@@ -11,19 +11,19 @@ import {
 } from "react";
 import * as THREE from "three";
 import type { TileInstance } from "../../sim/tiles";
-import { tileImage } from "../tileImages";
 import { tileSize } from "./tableLayout";
 
 import {
   atlasRows,
   atlasColumns,
-  blankCell,
+  tileFace,
+  type TileFace,
   faceCells,
   packTiles,
 } from "./tileInstances";
 
 const capacity = 160; // 144 tiles plus transient animation handoffs
-const TileRoots = createContext<Map<THREE.Group, number> | null>(null);
+const TileRoots = createContext<Map<THREE.Group, TileFace> | null>(null);
 
 export function createFaceAtlas(
   getImage: (url: string) => CanvasImageSource | undefined,
@@ -43,6 +43,9 @@ export function createFaceAtlas(
     context.drawImage(image, left + 14, top + 17, w - 28, h - 34);
   }
   const atlas = new THREE.CanvasTexture(canvas);
+  // Keep transparent atlas pixels from bleeding black into the enamel in
+  // lower mip levels. The shader recovers the pigment before shading it.
+  atlas.premultiplyAlpha = true;
   atlas.flipY = false;
   atlas.colorSpace = THREE.SRGBColorSpace;
   atlas.anisotropy = 8;
@@ -60,18 +63,18 @@ export function TileBlock({
 }) {
   const roots = useContext(TileRoots);
   const ref = useRef<THREE.Group>(null);
-  const index =
-    faceUp && faceVisible
-      ? (faceCells.get(tileImage(tile)) ?? blankCell)
-      : blankCell;
+  const face = useMemo(
+    () => tileFace(tile, faceUp && faceVisible),
+    [tile, faceUp, faceVisible],
+  );
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root || !roots) return;
-    roots.set(root, index);
+    roots.set(root, face);
     return () => {
       roots.delete(root);
     };
-  }, [index, roots]);
+  }, [face, roots]);
   return <group ref={ref} rotation={[faceUp ? 0 : Math.PI, 0, 0]} />;
 }
 
@@ -88,15 +91,15 @@ export function TileBatch({
   children: ReactNode;
   contacts: boolean;
 }) {
-  const [roots] = useState(() => new Map<THREE.Group, number>());
+  const [roots] = useState(() => new Map<THREE.Group, TileFace>());
   const scene = useThree((state) => state.scene);
   const batch = useRef<THREE.InstancedMesh>(null);
   const shadow = useRef<THREE.InstancedMesh>(null);
   const mesh = useMemo(() => {
     const copy = geometry.clone();
     const cells = new THREE.InstancedBufferAttribute(
-      new Float32Array(capacity * 2),
-      2,
+      new Float32Array(capacity * 3),
+      3,
     );
     copy.setAttribute("faceCell", cells);
     return { copy, cells };

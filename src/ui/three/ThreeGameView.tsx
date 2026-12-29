@@ -7,6 +7,7 @@ import {
   Physics,
   type RapierRigidBody,
   RigidBody,
+  useBeforePhysicsStep,
   type RigidBodyProps,
 } from "@react-three/rapier";
 import {
@@ -29,6 +30,10 @@ import {
   screenSaverFrameEventName,
   screenSaverFrameTimestampFromEvent,
 } from "../screenSaverSurface";
+import {
+  infiniteRoundFlipDurationMs,
+  infiniteRoundFlipPrepMs,
+} from "../infinitePlayback";
 import { allTileImageUrls } from "../tileImages";
 import { SceneTransitionOverlay } from "./SceneTransitionOverlay";
 import {
@@ -66,6 +71,9 @@ const tileSoundCooldownMs = 62;
 const tileTextureLoadTimeoutMs = 2500;
 const sceneRevealFallbackMs = tileTextureLoadTimeoutMs + 500;
 const tableHalfSize = 3.24;
+const railWidth = 0.196;
+const railHeight = 0.095;
+const flipTimeStep = 1 / 90;
 const tableSlabDepth = 0.24;
 const cameraTarget: Vec3 = [0, -0.645, 0];
 const rapierRigidBodyType = {
@@ -186,17 +194,17 @@ const defaultSoundDebugSettings: SoundDebugSettings = {
 };
 
 const defaultTableFlipDebugSettings: TableFlipDebugSettings = {
-  prepDelayMs: 300,
-  flipDurationSeconds: 1.15,
+  prepDelayMs: infiniteRoundFlipPrepMs,
+  flipDurationSeconds: infiniteRoundFlipDurationMs / 1000,
   resetDelayMs: 4000,
   flipRange: 1.8,
   releaseAt: 0.6,
   variability: 2,
   tableLift: 0.28,
   tableSlide: 0.32,
-  tileImpulse: 0,
-  tileLift: 0,
-  tileSpin: 0,
+  tileImpulse: 0.45,
+  tileLift: 0.6,
+  tileSpin: 0.45,
   tileDamping: 0.9,
 };
 
@@ -764,7 +772,7 @@ export function ThreeGameView({
               <Physics
                 key={tableFlipEnabled ? tableFlipPhysicsKey : "main"}
                 gravity={[0, -9.81, 0]}
-                timeStep={tableFlipEnabled ? 1 / 90 : undefined}
+                timeStep={tableFlipEnabled ? flipTimeStep : undefined}
                 numSolverIterations={tableFlipEnabled ? 10 : undefined}
                 numInternalPgsIterations={tableFlipEnabled ? 2 : undefined}
                 maxCcdSubsteps={tableFlipEnabled ? 4 : undefined}
@@ -1167,7 +1175,7 @@ function createCenterTableFallbackTexture(): THREE.CanvasTexture {
   const context = canvas.getContext("2d");
   if (context) {
     context.clearRect(0, 0, canvas.width, canvas.height);
-    context.fillStyle = "rgba(255, 255, 244, 0.22)";
+    context.fillStyle = "white";
     context.font =
       '700 360px "Noto Serif CJK TC", "Songti TC", "PingFang TC", serif';
     context.textAlign = "center";
@@ -1950,12 +1958,13 @@ function FlipTable({
     | {
         position: THREE.Vector3;
         quaternion: THREE.Quaternion;
-        elapsed: number;
       }
     | undefined
   >(undefined);
 
-  useFrame((_, delta) => {
+  // Advance the hinge once per Rapier step. A single render-frame jump
+  // would apply 3 steps of motion at once on a 30 Hz screen saver.
+  useBeforePhysicsStep(() => {
     if (!bodyRef.current) {
       return;
     }
@@ -1982,7 +1991,7 @@ function FlipTable({
     }
 
     elapsedRef.current = Math.min(
-      elapsedRef.current + delta,
+      elapsedRef.current + flipTimeStep,
       debugSettings.flipDurationSeconds + 0.2,
     );
     const rawProgress = Math.min(
@@ -2007,14 +2016,10 @@ function FlipTable({
 
     const previousPose = previousPoseRef.current;
     if (rawProgress >= debugSettings.releaseAt && previousPose) {
-      const elapsedDelta = Math.max(
-        elapsedRef.current - previousPose.elapsed,
-        1 / 90,
-      );
       const linearVelocity = position
         .clone()
         .sub(previousPose.position)
-        .multiplyScalar(1 / elapsedDelta);
+        .multiplyScalar(1 / flipTimeStep);
       const deltaQuaternion = quaternion
         .clone()
         .multiply(previousPose.quaternion.clone().invert());
@@ -2031,7 +2036,7 @@ function FlipTable({
       } else {
         axis.set(0, 0, 0);
       }
-      const angularVelocity = axis.multiplyScalar(angle / elapsedDelta);
+      const angularVelocity = axis.multiplyScalar(angle / flipTimeStep);
       bodyRef.current.setTranslation(position, true);
       bodyRef.current.setRotation(quaternion, true);
       bodyRef.current.setBodyType(rapierRigidBodyType.dynamic, true);
@@ -2044,7 +2049,6 @@ function FlipTable({
     previousPoseRef.current = {
       position,
       quaternion,
-      elapsed: elapsedRef.current,
     };
   });
 
@@ -2063,6 +2067,29 @@ function FlipTable({
         friction={tableFriction}
         restitution={0.02}
       />
+      {/* Keep tiles on the moving rim until they clear its top. */}
+      {[0, 1, 2, 3].map((side) => {
+        const alongX = side % 2 === 0;
+        const centre = (side < 2 ? 1 : -1) * (tableHalfSize + railWidth / 2);
+        const length = alongX ? tableHalfSize + railWidth : tableHalfSize;
+        return (
+          <CuboidCollider
+            key={side}
+            position={[
+              alongX ? 0 : centre,
+              railHeight / 2,
+              alongX ? centre : 0,
+            ]}
+            args={[
+              alongX ? length : railWidth / 2,
+              (tableSlabDepth + railHeight) / 2,
+              alongX ? railWidth / 2 : length,
+            ]}
+            friction={tableFriction}
+            restitution={0.02}
+          />
+        );
+      })}
       {showSurface ? (
         <group position={[0, tableSlabDepth / 2, 0]}>
           <TableSurface />
@@ -2139,26 +2166,31 @@ function TableFlipPhysicsTile({
   visible: boolean;
 }) {
   const bodyRef = useRef<RapierRigidBody>(null);
-  const didApplyImpulseRef = useRef(false);
+  const elapsedRef = useRef(0);
 
-  useFrame(() => {
-    if (!bodyRef.current || didApplyImpulseRef.current) {
-      return;
-    }
-    didApplyImpulseRef.current = true;
-    bodyRef.current.setLinvel(
+  // Scatter once as the edge accelerates. Retain the velocity imparted by
+  // the moving table, including the different speeds at each end of the hinge.
+  useBeforePhysicsStep(() => {
+    const body = bodyRef.current;
+    const scatterAt = settings.flipDurationSeconds * 0.28;
+    if (!body || elapsedRef.current >= scatterAt) return;
+    elapsedRef.current += flipTimeStep;
+    if (elapsedRef.current < scatterAt) return;
+    const velocity = body.linvel();
+    body.setLinvel(
       {
-        x: tilePhysics.linearVelocity[0] * settings.tileImpulse,
-        y: tilePhysics.linearVelocity[1] * settings.tileLift,
-        z: tilePhysics.linearVelocity[2] * settings.tileImpulse,
+        x: velocity.x + tilePhysics.linearVelocity[0] * settings.tileImpulse,
+        y: velocity.y + tilePhysics.linearVelocity[1] * settings.tileLift,
+        z: velocity.z + tilePhysics.linearVelocity[2] * settings.tileImpulse,
       },
       true,
     );
-    bodyRef.current.setAngvel(
+    const spin = body.angvel();
+    body.setAngvel(
       {
-        x: tilePhysics.angularVelocity[0] * settings.tileSpin,
-        y: tilePhysics.angularVelocity[1] * settings.tileSpin,
-        z: tilePhysics.angularVelocity[2] * settings.tileSpin,
+        x: spin.x + tilePhysics.angularVelocity[0] * settings.tileSpin,
+        y: spin.y + tilePhysics.angularVelocity[1] * settings.tileSpin,
+        z: spin.z + tilePhysics.angularVelocity[2] * settings.tileSpin,
       },
       true,
     );

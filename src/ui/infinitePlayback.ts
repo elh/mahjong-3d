@@ -4,7 +4,6 @@ export const infiniteRoundHoldMs = 4500;
 export const infiniteRoundSwapMs = sceneTransitionFadeMs + 40;
 export const infiniteRoundFlipPrepMs = 300;
 export const infiniteRoundFlipDurationMs = 1150;
-export const infiniteRoundResetDelayMs = 4000;
 
 export type EventAutoAdvanceMode = "animated" | "immediate";
 
@@ -37,11 +36,9 @@ export function eventAutoAdvanceMode({
 }
 
 export function infiniteRoundFlipTransitionDelayMs(): number {
-  return (
-    infiniteRoundFlipPrepMs +
-    infiniteRoundFlipDurationMs +
-    infiniteRoundResetDelayMs
-  );
+  // Fade while the last pieces are still in flight. The four-second
+  // reset delay belongs to the manual physics preview only.
+  return infiniteRoundFlipPrepMs + infiniteRoundFlipDurationMs;
 }
 
 export type PromotionDelayInput = {

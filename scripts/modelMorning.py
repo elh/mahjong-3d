@@ -43,12 +43,12 @@ def moulding(name, profile, steps, closed=False):
     bpy.context.collection.objects.link(bpy.data.objects.new(name, mesh))
 
 
-# A shallow crown, resin glue line and two rolled shoulders. Top is the print face.
+# The green layer is 18% of the tile, with a fine seam at y = -0.048 after export.
 tile = [
     (.019, -.075, -90), (.009, -.074, -75), (.004, -.071, -48),
     (.001, -.066, -23), (0, -.060, 0),
-    (0, -.034, 0), (.0006, -.032, 28), (.0013, -.031, 0),
-    (.0003, -.030, -22), (0, -.028, 0),
+    (0, -.051, 0), (.0004, -.049, 18), (.0008, -.048, 0),
+    (.0003, -.047, -16), (0, -.045, 0),
     (0, .055, 0), (.001, .062, 16), (.003, .067, 32),
     (.006, .071, 53), (.012, .0735, 70), (.019, .075, 90),
 ]
