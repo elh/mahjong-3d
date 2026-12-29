@@ -15,7 +15,9 @@ import {
   morningMaterial,
   sampleBreeze,
 } from "./morningMaterials";
+import { sceneMode } from "../sceneMode";
 import { TileBatch } from "./TileBatch";
+import { Teahouse } from "./Teahouse";
 
 const root = `${import.meta.env.BASE_URL ?? "/"}morning/`;
 const modelUrl = `${root}table.glb`;
@@ -126,6 +128,7 @@ export function MorningRoom({
   return (
     <TableContext.Provider value={table}>
       <color attach="background" args={["#192521"]} />
+      {sceneMode === "teahouse" ? <Teahouse preview={preview} /> : null}
       <ambientLight color="#ffeedf" intensity={settings.ambientIntensity} />
       <hemisphereLight
         color="#c8e4ff"

@@ -32,6 +32,7 @@ import {
 } from "./ui/infinitePlayback";
 import { PerfPanel } from "./ui/PerfPanel";
 import { playerNames } from "./ui/playerNames";
+import { sceneMode } from "./ui/sceneMode";
 import {
   initialScreenSaverLifecycle,
   type ScreenSaverBridge,
@@ -106,10 +107,12 @@ function debugRouteLinks(
     return [];
   }
 
-  return routes.map((view) => ({
-    href: appHref(`?view=${view}&seed=${encodeURIComponent(seed)}`),
-    label: view === "debug" ? "Debug view" : "Table flip debug",
-  }));
+  return routes
+    .filter((view) => view !== "debug-table-flip" || sceneMode === "table-flip")
+    .map((view) => ({
+      href: appHref(`?view=${view}&seed=${encodeURIComponent(seed)}`),
+      label: view === "debug" ? "Debug view" : "Table flip debug",
+    }));
 }
 
 function scrollActiveEventIntoView(
@@ -157,7 +160,11 @@ export default function App() {
   if (debugRoutesEnabled && view === "debug") {
     return <DebugApp />;
   }
-  if (debugRoutesEnabled && view === "debug-table-flip") {
+  if (
+    debugRoutesEnabled &&
+    sceneMode === "table-flip" &&
+    view === "debug-table-flip"
+  ) {
     return <TableFlipDebugApp />;
   }
   return <SimApp />;
@@ -624,6 +631,10 @@ function SimApp({
     workerFallbackEnabled: runtimeOptions.isScreenSaver,
   });
   const prefersReducedMotion = usePrefersReducedMotion();
+  const flipDelayMs =
+    runtimeOptions.tableFlipTransitionsEnabled && !prefersReducedMotion
+      ? infiniteRoundFlipTransitionDelayMs()
+      : 0;
   const areOverlayControlsVisible = useScreenPointerActivity(
     overlayControlsInactiveDelayMs,
     overlayControlsMouseLeaveDelayMs,
@@ -742,23 +753,20 @@ function SimApp({
     let flipSettleTimeout: number | undefined;
     let promoteTimeout: number | undefined;
     const transitionTimeout = window.setTimeout(() => {
-      if (!prefersReducedMotion) {
+      if (flipDelayMs > 0) {
         setTableFlipTransitionKey(`${roundKey}:${eventIndex}`);
       }
-      flipSettleTimeout = window.setTimeout(
-        () => {
-          setIsRoundTransitioning(true);
-          promoteTimeout = window.setTimeout(() => {
-            if (promoteQueuedRound()) {
-              terminalReachedAtRef.current = undefined;
-              setTableFlipTransitionKey(undefined);
-            } else {
-              setIsRoundTransitioning(false);
-            }
-          }, infiniteRoundSwapMs);
-        },
-        prefersReducedMotion ? 0 : infiniteRoundFlipTransitionDelayMs(),
-      );
+      flipSettleTimeout = window.setTimeout(() => {
+        setIsRoundTransitioning(true);
+        promoteTimeout = window.setTimeout(() => {
+          if (promoteQueuedRound()) {
+            terminalReachedAtRef.current = undefined;
+            setTableFlipTransitionKey(undefined);
+          } else {
+            setIsRoundTransitioning(false);
+          }
+        }, infiniteRoundSwapMs);
+      }, flipDelayMs);
     }, remainingHoldMs);
 
     return () => {
@@ -777,7 +785,7 @@ function SimApp({
     runtimeOptions.isScreenSaver,
     runtimeOptions.isPlaybackActive,
     runtimeOptions.preloadEnabled,
-    prefersReducedMotion,
+    flipDelayMs,
     promoteQueuedRound,
     roundKey,
   ]);
@@ -796,10 +804,6 @@ function SimApp({
     }
 
     const holdMs = infiniteRoundHoldMs;
-    const flipDelayMs =
-      prefersReducedMotion || !runtimeOptions.tableFlipTransitionsEnabled
-        ? 0
-        : infiniteRoundFlipTransitionDelayMs();
     const fadeDelayMs = holdMs + flipDelayMs;
     const promotionDelayMs = fadeDelayMs + infiniteRoundSwapMs;
     const flipKey = `${roundKey}:${eventIndex}`;
@@ -818,12 +822,7 @@ function SimApp({
       );
       startedAtMs ??= timestampMs;
       const elapsedMs = timestampMs - startedAtMs;
-      if (
-        !didStartFlip &&
-        elapsedMs >= holdMs &&
-        runtimeOptions.tableFlipTransitionsEnabled &&
-        !prefersReducedMotion
-      ) {
+      if (!didStartFlip && elapsedMs >= holdMs && flipDelayMs > 0) {
         didStartFlip = true;
         setTableFlipTransitionKey(flipKey);
       }
@@ -852,14 +851,13 @@ function SimApp({
     eventIndex,
     hasQueuedNextRound,
     isAtRoundEnd,
-    prefersReducedMotion,
+    flipDelayMs,
     promoteQueuedRound,
     roundKey,
     runtimeOptions.isPlaybackActive,
     runtimeOptions.isScreenSaver,
     runtimeOptions.nativeFrameDriverEnabled,
     runtimeOptions.preloadEnabled,
-    runtimeOptions.tableFlipTransitionsEnabled,
   ]);
 
   useEffect(() => {
@@ -876,17 +874,13 @@ function SimApp({
     }
 
     const holdMs = infiniteRoundHoldMs;
-    const flipDelayMs =
-      prefersReducedMotion || !runtimeOptions.tableFlipTransitionsEnabled
-        ? 0
-        : infiniteRoundFlipTransitionDelayMs();
     let flipTimeout: number | undefined;
     let fadeTimeout: number | undefined;
     let promoteTimeout: number | undefined;
 
     flipTimeout = window.setTimeout(() => {
       flipTimeout = undefined;
-      if (runtimeOptions.tableFlipTransitionsEnabled && !prefersReducedMotion) {
+      if (flipDelayMs > 0) {
         setTableFlipTransitionKey(`${roundKey}:${eventIndex}`);
       }
       fadeTimeout = window.setTimeout(() => {
@@ -919,14 +913,13 @@ function SimApp({
     eventIndex,
     hasQueuedNextRound,
     isAtRoundEnd,
-    prefersReducedMotion,
+    flipDelayMs,
     promoteQueuedRound,
     roundKey,
     runtimeOptions.isPlaybackActive,
     runtimeOptions.isScreenSaver,
     runtimeOptions.nativeFrameDriverEnabled,
     runtimeOptions.preloadEnabled,
-    runtimeOptions.tableFlipTransitionsEnabled,
   ]);
 
   useEffect(() => {
@@ -1087,9 +1080,7 @@ function SimApp({
           }
           preserveSceneOnRoundChange={isRoundTransitioning}
           tableFlipTransitionKey={
-            prefersReducedMotion || !runtimeOptions.tableFlipTransitionsEnabled
-              ? undefined
-              : tableFlipTransitionKey
+            flipDelayMs > 0 ? tableFlipTransitionKey : undefined
           }
           sceneTransitionOverlayActive={isRoundTransitioning}
           onSceneReady={handleSceneReady}

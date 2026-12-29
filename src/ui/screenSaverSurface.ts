@@ -1,3 +1,5 @@
+import { sceneMode } from "./sceneMode";
+
 /**
  * Centralizes the native screen saver surface contract so the React app can keep
  * normal web playback worker-backed and requestAnimationFrame-driven, while the
@@ -132,7 +134,7 @@ export function screenSaverRuntimeOptions({
     allowInitialRenderWhilePaused: isScreenSaver,
     preloadEnabled: !isScreenSaver || isFullscreenScreenSaver,
     workerEnabled: !isPreview,
-    tableFlipTransitionsEnabled: !isScreenSaver || !isPreview,
+    tableFlipTransitionsEnabled: sceneMode === "table-flip" && !isPreview,
     nativeFrameDriverEnabled: isScreenSaver,
     renderDpr: isPreview ? previewRenderDpr : defaultRenderDpr,
   };

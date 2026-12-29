@@ -39,7 +39,7 @@ describe("screen saver surface", () => {
       allowInitialRenderWhilePaused: false,
       preloadEnabled: true,
       workerEnabled: true,
-      tableFlipTransitionsEnabled: true,
+      tableFlipTransitionsEnabled: false,
       nativeFrameDriverEnabled: false,
       renderDpr: [1, 1.75],
     });
@@ -94,7 +94,7 @@ describe("screen saver surface", () => {
       allowInitialRenderWhilePaused: true,
       preloadEnabled: true,
       workerEnabled: true,
-      tableFlipTransitionsEnabled: true,
+      tableFlipTransitionsEnabled: false,
       nativeFrameDriverEnabled: true,
       renderDpr: [1, 1.75],
     });

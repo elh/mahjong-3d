@@ -4,6 +4,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { createTileSet } from "../../sim/tiles";
 import { tileImage } from "../tileImages";
 import { sampleBreeze } from "./morningMaterials";
+import { cameraTarget, frameTableFlip, verticalFov } from "./tableCamera";
 import {
   playerRevealedHandPosition,
   playerWinningTilePosition,
@@ -20,6 +21,70 @@ import {
 } from "./tileInstances";
 
 describe("Morning in Taipei", () => {
+  test("the teahouse has one textured shell and one lit furniture mesh", async () => {
+    const file = Bun.file(
+      new URL("../../../public/morning/teahouse.glb", import.meta.url),
+    );
+    const { scene } = await new GLTFLoader().parseAsync(
+      await file.arrayBuffer(),
+      "",
+    );
+    const meshes: THREE.Mesh[] = [];
+    scene.traverse((object) => {
+      if (object instanceof THREE.Mesh) meshes.push(object);
+    });
+    expect(meshes).toHaveLength(2);
+    const shell = meshes.find((m) => m.name === "Teahouse")!;
+    const props = meshes.find((m) => m.name === "Furniture")!;
+    expect(shell.geometry.hasAttribute("uv")).toBe(true);
+    expect(shell.geometry.hasAttribute("color")).toBe(true);
+    expect(props.geometry.hasAttribute("color")).toBe(true);
+    expect(new THREE.Box3().setFromObject(shell).min.y).toBeCloseTo(-4.55);
+    expect(props.geometry.index!.count / 3).toBeLessThan(30000);
+  });
+
+  test("the flip keeps all eight rim corners in frame from every seat", () => {
+    const point = new THREE.Vector3();
+    let largest = 0;
+    for (const aspect of [16 / 9, 1, 390 / 844]) {
+      const camera = new THREE.PerspectiveCamera(
+        verticalFov(43, aspect),
+        aspect,
+        0.1,
+        100,
+      );
+      for (let seat = 0; seat < 4; seat++) {
+        const angle = (seat * Math.PI) / 2;
+        for (const t of [0, 0.45, 0.65, 0.9, 1.2, 1.6, 2]) {
+          // Travel past the edge of the playing area and back down through
+          // floor height. Test the camera independently of Rapier stepping.
+          const slab = new THREE.Matrix4()
+            .makeRotationY(angle)
+            .multiply(
+              new THREE.Matrix4().makeTranslation(0, 3 * t * (1 - t), -5 * t),
+            )
+            .multiply(new THREE.Matrix4().makeRotationX(3 * t));
+          camera.position.set(-2.68, 6.65, 7.79);
+          camera.lookAt(...cameraTarget);
+          frameTableFlip(camera, slab, t);
+          camera.updateMatrixWorld();
+          for (const x of [-3.436, 3.436])
+            for (const z of [-3.436, 3.436])
+              for (const y of [-0.24, 0.095]) {
+                point.set(x, y, z).applyMatrix4(slab).project(camera);
+                largest = Math.max(
+                  largest,
+                  Math.abs(point.x),
+                  Math.abs(point.y),
+                );
+                expect(Math.abs(point.z)).toBeLessThan(1);
+              }
+        }
+      }
+    }
+    expect(largest).toBeLessThanOrEqual(0.96001);
+  });
+
   test("foliage moves and thin clouds only partially dim direct light", () => {
     const breeze = new THREE.Vector4();
     sampleBreeze(0, breeze);

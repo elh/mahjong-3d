@@ -83,6 +83,12 @@ export const tileSize = {
   depth: 0.3,
 };
 
+// Shared by the slab colliders and the camera's clearance calculation.
+export const tableHalfSize = 3.24;
+export const railWidth = 0.196;
+export const railHeight = 0.095;
+export const tableSlabDepth = 0.24;
+
 const tableY = tileSize.height / 2 + 0.01;
 const handRadius = 3.12;
 // Keep the same clearance to the rail as the upright hand when it lays flat.

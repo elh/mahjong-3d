@@ -47,10 +47,15 @@ import {
   createThreeTableLayout,
   playerForward,
   playerRight,
+  railHeight,
+  railWidth,
+  tableHalfSize,
+  tableSlabDepth,
   type TilePlacement,
   tileSize,
   type Vec3,
 } from "./tableLayout";
+import { cameraTarget, frameTableFlip, verticalFov } from "./tableCamera";
 import { MorningRoom, TableSurface } from "./MorningRoom";
 import {
   type DaylightSettings as LightingDebugSettings,
@@ -70,12 +75,8 @@ const showThreeDebugPanel = __DEBUG_MODE_ENABLED__;
 const tileSoundCooldownMs = 62;
 const tileTextureLoadTimeoutMs = 2500;
 const sceneRevealFallbackMs = tileTextureLoadTimeoutMs + 500;
-const tableHalfSize = 3.24;
-const railWidth = 0.196;
-const railHeight = 0.095;
 const flipTimeStep = 1 / 90;
-const tableSlabDepth = 0.24;
-const cameraTarget: Vec3 = [0, -0.645, 0];
+
 const rapierRigidBodyType = {
   dynamic: 0,
   kinematicPosition: 2,
@@ -93,8 +94,8 @@ type CameraPreset = {
 
 const cameraPresets = {
   desktop: {
-    position: [-2.11, 5.02, 7.46],
-    fov: 27.25,
+    position: [-2.68, 6.65, 7.79],
+    fov: 43,
     minDistance: 5.6,
     maxDistance: 10.4,
     minPolarAngle: Math.PI / 4.2,
@@ -103,7 +104,7 @@ const cameraPresets = {
   },
   narrow: {
     position: [-2.68, 6.65, 7.79],
-    fov: 35,
+    fov: 46,
     minDistance: 8.2,
     maxDistance: 14.2,
     minPolarAngle: Math.PI / 4.6,
@@ -111,10 +112,10 @@ const cameraPresets = {
     target: cameraTarget,
   },
   mobilePortrait: {
-    position: [-1.6, 9.5, 7.95],
-    fov: 43,
+    position: [-2.3, 12.3, 8.3],
+    fov: 52,
     minDistance: 10,
-    maxDistance: 15.6,
+    maxDistance: 17.5,
     minPolarAngle: Math.PI / 5.8,
     maxPolarAngle: Math.PI / 3,
     target: cameraTarget,
@@ -1040,11 +1041,7 @@ function CameraPresetSync({
   useLayoutEffect(() => {
     if (camera instanceof THREE.PerspectiveCamera) {
       const aspect = size.width / size.height;
-      const widening =
-        preset === cameraPresets.desktop
-          ? THREE.MathUtils.clamp((1.7 - aspect) * 13, 0, 6)
-          : 0;
-      camera.fov = preset.fov + widening;
+      camera.fov = verticalFov(preset.fov, aspect);
       camera.updateProjectionMatrix();
     }
   }, [camera, preset, size.width, size.height]);
@@ -1975,6 +1972,32 @@ function FlipTable({
     | undefined
   >(undefined);
 
+  const surface = useRef<THREE.Group>(null);
+  const camera = useThree((state) => state.camera);
+  const rest = useMemo(() => new THREE.Vector3(), []);
+  const moved = useRef(false);
+
+  // Restore the previous orbit before CameraPresetSync and OrbitControls
+  // update. Apply the temporary framing after Rapier interpolates the slab.
+  const restore = useCallback(() => {
+    if (moved.current) camera.position.copy(rest);
+    moved.current = false;
+  }, [camera, rest]);
+  useFrame(restore, -3);
+  useLayoutEffect(() => restore, [restore]);
+  useFrame(() => {
+    if (
+      !active ||
+      !surface.current ||
+      !(camera instanceof THREE.PerspectiveCamera)
+    )
+      return;
+    rest.copy(camera.position);
+    moved.current = true;
+    surface.current.updateWorldMatrix(true, false);
+    frameTableFlip(camera, surface.current.matrixWorld, elapsedRef.current);
+  });
+
   // Advance the hinge once per Rapier step. A single render-frame jump
   // would apply 3 steps of motion at once on a 30 Hz screen saver.
   useBeforePhysicsStep(() => {
@@ -2104,7 +2127,7 @@ function FlipTable({
         );
       })}
       {showSurface ? (
-        <group position={[0, tableSlabDepth / 2, 0]}>
+        <group ref={surface} position={[0, tableSlabDepth / 2, 0]}>
           <TableSurface />
         </group>
       ) : null}
