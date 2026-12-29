@@ -1078,6 +1078,7 @@ function SimApp({
           audioEnabled={!runtimeOptions.isScreenSaver}
           sceneReadyMode={runtimeOptions.isScreenSaver ? "timer" : "raf"}
           screenSaverFrameDriver={runtimeOptions.nativeFrameDriverEnabled}
+          screenSaverPreview={runtimeOptions.isPreview}
           allowInitialRenderWhilePaused={
             runtimeOptions.allowInitialRenderWhilePaused
           }

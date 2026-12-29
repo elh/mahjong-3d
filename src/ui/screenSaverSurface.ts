@@ -1,7 +1,7 @@
 /**
  * Centralizes the native screen saver surface contract so the React app can keep
  * normal web playback worker-backed and requestAnimationFrame-driven, while the
- * macOS ScreenSaver host can opt into local-file-safe generation and lifecycle
+ * macOS ScreenSaver host can opt into bundled workers with local fallback and lifecycle
  * bridging. The fullscreen saver intentionally ignores some WebKit
  * visibility/lifecycle noise because the legacy saver host can report the
  * document hidden or briefly inactive while it is still the visible renderer.
@@ -131,7 +131,7 @@ export function screenSaverRuntimeOptions({
     isPlaybackActive,
     allowInitialRenderWhilePaused: isScreenSaver,
     preloadEnabled: !isScreenSaver || isFullscreenScreenSaver,
-    workerEnabled: !isScreenSaver,
+    workerEnabled: !isPreview,
     tableFlipTransitionsEnabled: !isScreenSaver || !isPreview,
     nativeFrameDriverEnabled: isScreenSaver,
     renderDpr: isPreview ? previewRenderDpr : defaultRenderDpr,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SimulateRoundResult } from "../sim/engine";
 import type { GameEvent } from "../sim/events";
+import BundledSimulationWorker from "../sim/simulationWorker.ts?worker&inline";
 import { replayEvents } from "../sim/replay";
 import type {
   SimulationRequest,
@@ -139,20 +140,31 @@ export function useSimulationController({
     setNextRoundPreloading(false);
   }, [preloadEnabled]);
 
+  function createRoundWorker() {
+    // A Blob worker keeps the saver independent of WKWebView loading
+    // module scripts over a custom scheme. Both paths retain the timeout
+    // and local recovery when the native host rejects a worker.
+    if (import.meta.env.MODE === "screensaver")
+      return new BundledSimulationWorker();
+    return new Worker(new URL("../sim/simulationWorker.ts", import.meta.url), {
+      type: "module",
+    });
+  }
+
   function createSimulationWorker(seed: string) {
     workerRef.current?.terminate();
     clearFallbackGeneration();
-    const worker = new Worker(
-      new URL("../sim/simulationWorker.ts", import.meta.url),
-      {
-        type: "module",
-      },
-    );
+    const worker = createRoundWorker();
     worker.onmessage = (event: MessageEvent<SimulationResponse>) => {
-      if (event.data.requestId !== requestIdRef.current) {
+      if (
+        workerRef.current !== worker ||
+        event.data.requestId !== requestIdRef.current
+      ) {
         return;
       }
       clearFallbackGeneration();
+      worker.terminate();
+      workerRef.current = null;
 
       if (event.data.status === "error") {
         setIsGenerating(false);
@@ -164,24 +176,17 @@ export function useSimulationController({
       setGame(event.data.result);
       setEventIndex(0);
       setIsGenerating(false);
-      worker.terminate();
-      if (workerRef.current === worker) {
-        workerRef.current = null;
-      }
     };
     worker.onerror = () => {
+      if (workerRef.current !== worker) return;
       clearFallbackGeneration();
-      if (workerRef.current === worker) {
-        if (workerFallbackEnabled) {
-          startFallbackGeneration(requestIdRef.current, seed);
-        } else {
-          setIsGenerating(false);
-          setGenerationError("Simulation worker failed.");
-        }
-      }
       worker.terminate();
-      if (workerRef.current === worker) {
-        workerRef.current = null;
+      workerRef.current = null;
+      if (workerFallbackEnabled) {
+        startFallbackGeneration(requestIdRef.current, seed);
+      } else {
+        setIsGenerating(false);
+        setGenerationError("Simulation worker failed.");
       }
     };
     workerRef.current = worker;
@@ -200,22 +205,18 @@ export function useSimulationController({
   function createPreloadWorker(seed: string) {
     preloadWorkerRef.current?.terminate();
     clearFallbackPreload();
-    const worker = new Worker(
-      new URL("../sim/simulationWorker.ts", import.meta.url),
-      {
-        type: "module",
-      },
-    );
+    const worker = createRoundWorker();
     worker.onmessage = (event: MessageEvent<SimulationResponse>) => {
-      if (event.data.requestId !== preloadRequestIdRef.current) {
+      if (
+        preloadWorkerRef.current !== worker ||
+        event.data.requestId !== preloadRequestIdRef.current
+      ) {
         return;
       }
       clearFallbackPreload();
 
       worker.terminate();
-      if (preloadWorkerRef.current === worker) {
-        preloadWorkerRef.current = null;
-      }
+      preloadWorkerRef.current = null;
 
       if (event.data.status === "error") {
         retryPreloadNextRound();
@@ -229,11 +230,10 @@ export function useSimulationController({
       setNextRoundPreloading(false);
     };
     worker.onerror = () => {
+      if (preloadWorkerRef.current !== worker) return;
       clearFallbackPreload();
       worker.terminate();
-      if (preloadWorkerRef.current === worker) {
-        preloadWorkerRef.current = null;
-      }
+      preloadWorkerRef.current = null;
       if (workerFallbackEnabled) {
         startFallbackPreload(preloadRequestIdRef.current, seed);
       } else {

@@ -93,7 +93,7 @@ describe("screen saver surface", () => {
       isPlaybackActive: true,
       allowInitialRenderWhilePaused: true,
       preloadEnabled: true,
-      workerEnabled: false,
+      workerEnabled: true,
       tableFlipTransitionsEnabled: true,
       nativeFrameDriverEnabled: true,
       renderDpr: [1, 1.75],

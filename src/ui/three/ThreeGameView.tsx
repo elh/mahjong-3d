@@ -1,4 +1,4 @@
-import { Environment, OrbitControls, RoundedBox } from "@react-three/drei";
+import { OrbitControls } from "@react-three/drei";
 import type { Dpr } from "@react-three/fiber";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import {
@@ -10,11 +10,9 @@ import {
   type RigidBodyProps,
 } from "@react-three/rapier";
 import {
-  createContext,
   type ReactNode,
   Suspense,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -31,7 +29,7 @@ import {
   screenSaverFrameEventName,
   screenSaverFrameTimestampFromEvent,
 } from "../screenSaverSurface";
-import { allTileImageUrls, tileImage } from "../tileImages";
+import { allTileImageUrls } from "../tileImages";
 import { SceneTransitionOverlay } from "./SceneTransitionOverlay";
 import {
   createTableFlipSettings,
@@ -48,11 +46,12 @@ import {
   tileSize,
   type Vec3,
 } from "./tableLayout";
+import { MorningRoom, TableSurface } from "./MorningRoom";
 import {
-  EngravedArtworkMaterial,
-  tileEngravingHeightTexture,
-  tileEngravingProfile,
-} from "./tileEngraving";
+  type DaylightSettings as LightingDebugSettings,
+  morningLight as defaultLightingDebugSettings,
+} from "./morningMaterials";
+import { createFaceAtlas, TileBlock } from "./TileBatch";
 import {
   defaultVisualDebugSettings,
   type VisualDebugSettings,
@@ -60,8 +59,6 @@ import {
 
 declare const __DEBUG_MODE_ENABLED__: boolean;
 
-const tileBackThickness = tileSize.height * 0.18;
-const tileCornerRadius = 0.035;
 const loadedDiscardSettlingMs = 180;
 const enableTileCollisionSound = false;
 const showThreeDebugPanel = __DEBUG_MODE_ENABLED__;
@@ -70,19 +67,7 @@ const tileTextureLoadTimeoutMs = 2500;
 const sceneRevealFallbackMs = tileTextureLoadTimeoutMs + 500;
 const tableHalfSize = 3.24;
 const tableSlabDepth = 0.24;
-const tableRailWidth = 0.16;
-const tableRailHeight = 0.08;
-const tableRailBevelSize = 0.018;
-// Keep the bevel from extending inward over flat revealed hands.
-const tableRailInnerHalfSize = tableHalfSize + tableRailBevelSize;
-const tableRailOuterHalfSize = tableRailInnerHalfSize + tableRailWidth;
-const sceneBackgroundColor = "#090e0d";
-const sceneToneMapping = THREE.ACESFilmicToneMapping;
-const sceneToneMappingExposure = 1.12;
-const VisualRenderContext = createContext({
-  enhancedTileMaterial: false,
-});
-const cameraTarget: Vec3 = [0, 0, 0];
+const cameraTarget: Vec3 = [0, -0.645, 0];
 const rapierRigidBodyType = {
   dynamic: 0,
   kinematicPosition: 2,
@@ -100,8 +85,8 @@ type CameraPreset = {
 
 const cameraPresets = {
   desktop: {
-    position: [0, 2.95, 7.35],
-    fov: 40,
+    position: [-2.11, 5.02, 7.46],
+    fov: 27.25,
     minDistance: 5.6,
     maxDistance: 10.4,
     minPolarAngle: Math.PI / 4.2,
@@ -109,8 +94,8 @@ const cameraPresets = {
     target: cameraTarget,
   },
   narrow: {
-    position: [0, 4.8, 9.8],
-    fov: 48,
+    position: [-2.68, 6.65, 7.79],
+    fov: 35,
     minDistance: 8.2,
     maxDistance: 14.2,
     minPolarAngle: Math.PI / 4.6,
@@ -118,8 +103,8 @@ const cameraPresets = {
     target: cameraTarget,
   },
   mobilePortrait: {
-    position: [0, 6.8, 9.8],
-    fov: 54,
+    position: [-1.6, 9.5, 7.95],
+    fov: 43,
     minDistance: 10,
     maxDistance: 15.6,
     minPolarAngle: Math.PI / 5.8,
@@ -159,18 +144,6 @@ type FlickDebugSettings = {
   angularDamping: number;
 };
 
-type LightingDebugSettings = {
-  ambientIntensity: number;
-  fillIntensity: number;
-  keyIntensity: number;
-  keyX: number;
-  keyY: number;
-  keyZ: number;
-  cameraFillIntensity: number;
-  handFaceFillIntensity: number;
-  environment: boolean;
-};
-
 type SoundDebugSettings = {
   volume: number;
   chink: number;
@@ -202,18 +175,6 @@ const defaultFlickDebugSettings: FlickDebugSettings = {
   tileFriction: 1.2,
   linearDamping: 1.05,
   angularDamping: 0.85,
-};
-
-const defaultLightingDebugSettings: LightingDebugSettings = {
-  ambientIntensity: 0.65,
-  fillIntensity: 0.24,
-  keyIntensity: 3.8,
-  keyX: 0,
-  keyY: 5.8,
-  keyZ: 0.2,
-  cameraFillIntensity: 0.82,
-  handFaceFillIntensity: 0.24,
-  environment: false,
 };
 
 const defaultSoundDebugSettings: SoundDebugSettings = {
@@ -257,6 +218,7 @@ type ThreeGameViewProps = {
   audioEnabled?: boolean;
   sceneReadyMode?: "raf" | "timer";
   screenSaverFrameDriver?: boolean;
+  screenSaverPreview?: boolean;
   allowInitialRenderWhilePaused?: boolean;
   preserveSceneOnRoundChange?: boolean;
   tableFlipDebug?: boolean;
@@ -285,6 +247,7 @@ export function ThreeGameView({
   audioEnabled = true,
   sceneReadyMode = "raf",
   screenSaverFrameDriver = false,
+  screenSaverPreview = false,
   allowInitialRenderWhilePaused = false,
   preserveSceneOnRoundChange = false,
   tableFlipDebug = false,
@@ -366,6 +329,20 @@ export function ThreeGameView({
   const requiredTileTextureUrls = useMemo(() => allTileImageUrls(), []);
   const tileFacesReady = useTileTexturesReady(requiredTileTextureUrls);
   const centerTableMarkReady = useCenterTableMarkReady();
+  const centerMark = useCenterTableMarkTexture();
+  const atlas = useMemo(
+    () =>
+      tileFacesReady
+        ? createFaceAtlas(
+            (url) =>
+              tileTextureCache.get(url)?.texture?.image as
+                | CanvasImageSource
+                | undefined,
+          )
+        : undefined,
+    [tileFacesReady],
+  );
+  useEffect(() => () => atlas?.dispose(), [atlas]);
   const sceneReadinessComplete =
     sceneReady && sceneContentReady && tileFacesReady && centerTableMarkReady;
   const sceneVisible =
@@ -736,8 +713,8 @@ export function ThreeGameView({
         }}
         onCreated={({ gl }) => {
           gl.outputColorSpace = THREE.SRGBColorSpace;
-          gl.toneMapping = sceneToneMapping;
-          gl.toneMappingExposure = sceneToneMappingExposure;
+          gl.toneMapping = THREE.ACESFilmicToneMapping;
+          gl.toneMappingExposure = 0.93;
         }}
         onPointerDown={() => {
           if (pointerControlsEnabled) {
@@ -745,173 +722,160 @@ export function ThreeGameView({
           }
         }}
       >
-        <VisualRenderContext.Provider
-          value={{
-            enhancedTileMaterial: visualDebug.enhancedTileMaterial,
-          }}
-        >
-          <CameraPresetSync preset={cameraPreset} />
-          {!sceneReady ? (
-            <SceneReadySignal
-              key={roundKey}
-              ready={
-                sceneContentReady &&
-                tileFacesReady &&
-                centerTableMarkReady &&
-                !roundChanged &&
-                !loading
-              }
-              mode={sceneReadyMode}
-              onReady={markSceneReady}
-            />
-          ) : null}
-          {screenSaverFrameDriver ? (
-            <ScreenSaverFrameDriver active={!effectiveRenderPaused} />
-          ) : null}
-          <color attach="background" args={[sceneBackgroundColor]} />
-          <AtmosphereBackdrop />
-          <ambientLight
-            intensity={lightingDebug.ambientIntensity}
-            color="#fff1df"
-          />
-          <hemisphereLight
-            intensity={lightingDebug.fillIntensity}
-            color="#fff4e8"
-            groundColor="#30291f"
-          />
-          <TableLampKey settings={lightingDebug} />
-          <pointLight
-            intensity={0.12}
-            distance={7.5}
-            decay={2}
-            position={[2.8, 2.4, -3.2]}
-            color="#f2dbc4"
-          />
-          <CameraShoulderFill intensity={lightingDebug.cameraFillIntensity} />
-          <HandFaceFill intensity={lightingDebug.handFaceFillIntensity} />
-          {!tableFlipEnabled || !isTableFlipMotionActive ? (
-            <TableSurface />
-          ) : null}
-          <Suspense fallback={null}>
-            {lightingDebug.environment ? <Environment preset="studio" /> : null}
-            <Physics
-              key={tableFlipEnabled ? tableFlipPhysicsKey : "main"}
-              gravity={[0, -9.81, 0]}
-              timeStep={tableFlipEnabled ? 1 / 90 : undefined}
-              numSolverIterations={tableFlipEnabled ? 10 : undefined}
-              numInternalPgsIterations={tableFlipEnabled ? 2 : undefined}
-              maxCcdSubsteps={tableFlipEnabled ? 4 : undefined}
-              paused={renderPaused || isTableFlipPhysicsPaused}
-            >
-              {tableFlipEnabled ? (
-                <FlipTable
-                  key={tableFlipRun}
-                  active={isTableFlipMotionActive}
-                  showSurface={isTableFlipMotionActive}
-                  settings={tableFlipSettings}
-                  debugSettings={tableFlipDebugSettings}
-                  tableFriction={flickDebug.tableFriction}
-                />
-              ) : (
-                <CuboidCollider
-                  position={[0, -tableSlabDepth / 2, 0]}
-                  args={[tableHalfSize, tableSlabDepth / 2, tableHalfSize]}
-                  friction={flickDebug.tableFriction}
-                  restitution={0.02}
-                />
-              )}
-              {isTableFlipped
-                ? tableFlipSnapshot?.map((tilePhysics) => (
-                    <TableFlipPhysicsTile
-                      key={`${tableFlipRun}:${tilePhysics.placement.tile.id}`}
-                      tilePhysics={tilePhysics}
-                      settings={tableFlipDebugSettings}
-                      onContactSound={playContactSound}
-                      visible
-                    />
-                  ))
-                : discardTiles.map((placement) => (
-                    <DiscardPhysicsTile
-                      key={placement.tile.id}
-                      placement={
-                        flickByTileId.has(placement.tile.id)
-                          ? {
-                              ...placement,
-                              position: flickByTileId.get(placement.tile.id)!
-                                .position,
-                              rotation: flickByTileId.get(placement.tile.id)!
-                                .rotation,
-                            }
-                          : placement
-                      }
-                      flick={flickByTileId.get(placement.tile.id)}
-                      handoffKey={
-                        flickByTileId.has(placement.tile.id)
-                          ? `${roundKey}:${eventIndex}:${placement.tile.id}`
-                          : undefined
-                      }
-                      settings={flickDebug}
-                      onContactSound={playContactSound}
-                      onFlickStarted={hideAnimatedTileForHandoff}
-                      onPoseChange={recordDiscardPose}
-                      visible
-                    />
-                  ))}
-            </Physics>
-            <group visible={!isTableFlipped}>
-              {staticTiles.map((placement) => (
-                <TileMesh
-                  key={placement.tile.id}
-                  placement={placement}
-                  onPoseChange={recordRenderedTilePose}
-                />
-              ))}
-              {renderedAnimations.map((animation) => (
-                <AnimatedTile
-                  key={`${animation.tile.id}-${eventIndex}`}
-                  tile={animation.tile}
-                  from={animation.from}
-                  to={animation.to}
-                  fromRotation={animation.fromRotation}
-                  toRotation={animation.toRotation}
-                  via={animation.via}
-                  drawStaging={animation.drawStaging}
-                  flipAxis={animation.flipAxis}
-                  faceUp={animation.faceUp}
-                  motion={animation.motion}
-                  handoffKey={
-                    animation.flick
-                      ? `${roundKey}:${eventIndex}:${animation.tile.id}`
-                      : undefined
-                  }
-                  registerHandoff={registerAnimatedTileHandoff}
-                  onPoseChange={recordRenderedTilePose}
-                />
-              ))}
-            </group>
-            {!sceneContentReady ? (
-              <SceneContentReadySignal
-                mode={sceneReadyMode}
-                onReady={markSceneContentReady}
-              />
-            ) : null}
-          </Suspense>
-          <OrbitControls
-            autoRotate={
-              simulatorMode && cameraAutoRotate && !isCameraUserControlled
+        <CameraPresetSync
+          preset={cameraPreset}
+          orbit={simulatorMode && cameraAutoRotate && !isCameraUserControlled}
+        />
+        {!sceneReady ? (
+          <SceneReadySignal
+            key={roundKey}
+            ready={
+              sceneContentReady &&
+              tileFacesReady &&
+              centerTableMarkReady &&
+              !roundChanged &&
+              !loading
             }
-            autoRotateSpeed={0.14}
-            enableRotate={pointerControlsEnabled}
-            enableZoom={pointerControlsEnabled}
-            enablePan={false}
-            enableDamping
-            target={cameraPreset.target}
-            minDistance={cameraPreset.minDistance}
-            maxDistance={cameraPreset.maxDistance}
-            maxPolarAngle={cameraPreset.maxPolarAngle}
-            minPolarAngle={cameraPreset.minPolarAngle}
+            mode={sceneReadyMode}
+            onReady={markSceneReady}
           />
-        </VisualRenderContext.Provider>
+        ) : null}
+        {screenSaverFrameDriver ? (
+          <ScreenSaverFrameDriver active={!effectiveRenderPaused} />
+        ) : null}
+        <Suspense fallback={null}>
+          {atlas ? (
+            <MorningRoom
+              settings={lightingDebug}
+              atlas={atlas}
+              seal={
+                centerMark ??
+                (centerTableMarkTextureEntry.didFail
+                  ? centerTableFallbackTexture()
+                  : undefined)
+              }
+              polished={visualDebug.enhancedTileMaterial}
+              flipping={isTableFlipMotionActive}
+              preview={screenSaverPreview}
+            >
+              {!tableFlipEnabled || !isTableFlipMotionActive ? (
+                <TableSurface />
+              ) : null}
+              <Physics
+                key={tableFlipEnabled ? tableFlipPhysicsKey : "main"}
+                gravity={[0, -9.81, 0]}
+                timeStep={tableFlipEnabled ? 1 / 90 : undefined}
+                numSolverIterations={tableFlipEnabled ? 10 : undefined}
+                numInternalPgsIterations={tableFlipEnabled ? 2 : undefined}
+                maxCcdSubsteps={tableFlipEnabled ? 4 : undefined}
+                paused={renderPaused || isTableFlipPhysicsPaused}
+              >
+                {tableFlipEnabled ? (
+                  <FlipTable
+                    key={tableFlipRun}
+                    active={isTableFlipMotionActive}
+                    showSurface={isTableFlipMotionActive}
+                    settings={tableFlipSettings}
+                    debugSettings={tableFlipDebugSettings}
+                    tableFriction={flickDebug.tableFriction}
+                  />
+                ) : (
+                  <CuboidCollider
+                    position={[0, -tableSlabDepth / 2, 0]}
+                    args={[tableHalfSize, tableSlabDepth / 2, tableHalfSize]}
+                    friction={flickDebug.tableFriction}
+                    restitution={0.02}
+                  />
+                )}
+                {isTableFlipped
+                  ? tableFlipSnapshot?.map((tilePhysics) => (
+                      <TableFlipPhysicsTile
+                        key={`${tableFlipRun}:${tilePhysics.placement.tile.id}`}
+                        tilePhysics={tilePhysics}
+                        settings={tableFlipDebugSettings}
+                        onContactSound={playContactSound}
+                        visible
+                      />
+                    ))
+                  : discardTiles.map((placement) => (
+                      <DiscardPhysicsTile
+                        key={placement.tile.id}
+                        placement={
+                          flickByTileId.has(placement.tile.id)
+                            ? {
+                                ...placement,
+                                position: flickByTileId.get(placement.tile.id)!
+                                  .position,
+                                rotation: flickByTileId.get(placement.tile.id)!
+                                  .rotation,
+                              }
+                            : placement
+                        }
+                        flick={flickByTileId.get(placement.tile.id)}
+                        handoffKey={
+                          flickByTileId.has(placement.tile.id)
+                            ? `${roundKey}:${eventIndex}:${placement.tile.id}`
+                            : undefined
+                        }
+                        settings={flickDebug}
+                        onContactSound={playContactSound}
+                        onFlickStarted={hideAnimatedTileForHandoff}
+                        onPoseChange={recordDiscardPose}
+                        visible
+                      />
+                    ))}
+              </Physics>
+              <group visible={!isTableFlipped}>
+                {staticTiles.map((placement) => (
+                  <TileMesh
+                    key={placement.tile.id}
+                    placement={placement}
+                    onPoseChange={recordRenderedTilePose}
+                  />
+                ))}
+                {renderedAnimations.map((animation) => (
+                  <AnimatedTile
+                    key={`${animation.tile.id}-${eventIndex}`}
+                    tile={animation.tile}
+                    from={animation.from}
+                    to={animation.to}
+                    fromRotation={animation.fromRotation}
+                    toRotation={animation.toRotation}
+                    via={animation.via}
+                    drawStaging={animation.drawStaging}
+                    flipAxis={animation.flipAxis}
+                    faceUp={animation.faceUp}
+                    motion={animation.motion}
+                    handoffKey={
+                      animation.flick
+                        ? `${roundKey}:${eventIndex}:${animation.tile.id}`
+                        : undefined
+                    }
+                    registerHandoff={registerAnimatedTileHandoff}
+                    onPoseChange={recordRenderedTilePose}
+                  />
+                ))}
+              </group>
+              {!sceneContentReady ? (
+                <SceneContentReadySignal
+                  mode={sceneReadyMode}
+                  onReady={markSceneContentReady}
+                />
+              ) : null}
+            </MorningRoom>
+          ) : null}
+        </Suspense>
+        <OrbitControls
+          enableRotate={pointerControlsEnabled}
+          enableZoom={pointerControlsEnabled}
+          enablePan={false}
+          enableDamping
+          target={cameraPreset.target}
+          minDistance={cameraPreset.minDistance}
+          maxDistance={cameraPreset.maxDistance}
+          maxPolarAngle={cameraPreset.maxPolarAngle}
+          minPolarAngle={cameraPreset.minPolarAngle}
+        />
       </Canvas>
       <SceneTransitionOverlay
         covered={sceneTransitionOverlayActive || !sceneVisible}
@@ -1019,10 +983,8 @@ function useResponsiveCameraPreset(): CameraPreset {
   );
 
   useEffect(() => {
-    const mobilePortraitQuery = window.matchMedia(
-      "(max-width: 640px) and (orientation: portrait)",
-    );
-    const narrowQuery = window.matchMedia("(max-width: 860px)");
+    const mobilePortraitQuery = window.matchMedia("(max-aspect-ratio: 4/5)");
+    const narrowQuery = window.matchMedia("(max-aspect-ratio: 5/4)");
     const updatePreset = () => setPresetName(currentCameraPresetName());
 
     updatePreset();
@@ -1041,28 +1003,52 @@ function currentCameraPresetName(): keyof typeof cameraPresets {
   if (typeof window === "undefined") {
     return "desktop";
   }
-  if (
-    window.matchMedia("(max-width: 640px) and (orientation: portrait)").matches
-  ) {
+  if (window.matchMedia("(max-aspect-ratio: 4/5)").matches) {
     return "mobilePortrait";
   }
-  if (window.matchMedia("(max-width: 860px)").matches) {
+  if (window.matchMedia("(max-aspect-ratio: 5/4)").matches) {
     return "narrow";
   }
   return "desktop";
 }
 
-function CameraPresetSync({ preset }: { preset: CameraPreset }) {
-  const { camera } = useThree();
+function CameraPresetSync({
+  preset,
+  orbit,
+}: {
+  preset: CameraPreset;
+  orbit: boolean;
+}) {
+  const { camera, size } = useThree();
 
   useLayoutEffect(() => {
     camera.position.set(...preset.position);
     camera.lookAt(...preset.target);
+  }, [camera, preset]);
+
+  useLayoutEffect(() => {
     if (camera instanceof THREE.PerspectiveCamera) {
-      camera.fov = preset.fov;
+      const aspect = size.width / size.height;
+      const widening =
+        preset === cameraPresets.desktop
+          ? THREE.MathUtils.clamp((1.7 - aspect) * 13, 0, 6)
+          : 0;
+      camera.fov = preset.fov + widening;
       camera.updateProjectionMatrix();
     }
-  }, [camera, preset]);
+  }, [camera, preset, size.width, size.height]);
+
+  // Drei's stock auto-rotate advances per tick. Drive the orbit in seconds
+  // so the native 30 Hz bridge follows the same arc as a browser at 60 Hz.
+  useFrame((_, delta) => {
+    if (!orbit) return;
+    const angle =
+      Math.atan2(camera.position.x, camera.position.z) -
+      Math.min(0.08, delta) * 0.012;
+    const radius = Math.hypot(camera.position.x, camera.position.z);
+    camera.position.x = Math.sin(angle) * radius;
+    camera.position.z = Math.cos(angle) * radius;
+  }, -2);
 
   return null;
 }
@@ -1093,238 +1079,6 @@ function ScreenSaverFrameDriver({ active }: { active: boolean }) {
   }, [active, advance]);
 
   return null;
-}
-
-function TableSurface() {
-  const feltTextures = useMemo(() => createFeltTextures(), []);
-  useEffect(
-    () => () => {
-      feltTextures.color.dispose();
-      feltTextures.bump.dispose();
-    },
-    [feltTextures],
-  );
-
-  return (
-    <group>
-      <RoundedBox
-        receiveShadow
-        args={[tableHalfSize * 2, tableSlabDepth, tableHalfSize * 2]}
-        radius={0.055}
-        smoothness={8}
-        position={[0, -tableSlabDepth / 2, 0]}
-      >
-        <meshStandardMaterial
-          color="#194d3e"
-          map={feltTextures.color}
-          bumpMap={feltTextures.bump}
-          bumpScale={0.038}
-          roughness={0.98}
-          metalness={0.01}
-          customProgramCacheKey={() => "mahjong-table-felt-nap"}
-          onBeforeCompile={(shader) => {
-            shader.vertexShader = shader.vertexShader.replace(
-              "#include <common>",
-              "#include <common>\nvarying vec3 vFeltLocalPosition;",
-            );
-            shader.vertexShader = shader.vertexShader.replace(
-              "#include <begin_vertex>",
-              "#include <begin_vertex>\nvFeltLocalPosition = position;",
-            );
-            shader.fragmentShader = shader.fragmentShader.replace(
-              "#include <common>",
-              "#include <common>\nvarying vec3 vFeltLocalPosition;",
-            );
-            shader.fragmentShader = shader.fragmentShader.replace(
-              "#include <map_fragment>",
-              `
-              #include <map_fragment>
-              vec2 feltUv = vFeltLocalPosition.xz / ${(tableHalfSize * 2).toFixed(5)};
-              float topMask = smoothstep(${(tableSlabDepth * 0.28).toFixed(5)}, ${(tableSlabDepth * 0.48).toFixed(5)}, vFeltLocalPosition.y);
-              float centerFocus = 1.0 - smoothstep(0.08, 0.72, length(feltUv));
-              float edgeFalloff = smoothstep(0.38, 0.58, max(abs(feltUv.x), abs(feltUv.y)));
-              float napDirection = dot(normalize(vec2(0.78, -0.62)), feltUv);
-              float napWeave = sin(napDirection * 74.0) * 0.5 + sin((feltUv.x - feltUv.y) * 118.0) * 0.25;
-              float napSheen = smoothstep(-0.15, 0.72, napDirection) * 0.055 + napWeave * 0.018;
-              diffuseColor.rgb *= 1.0 + topMask * (centerFocus * 0.08 + napSheen - edgeFalloff * 0.1);
-              diffuseColor.rgb += topMask * centerFocus * vec3(0.008, 0.02, 0.014);
-              `,
-            );
-          }}
-        />
-      </RoundedBox>
-      <CenterTableMark />
-      <TableRail />
-    </group>
-  );
-}
-
-function AtmosphereBackdrop() {
-  const uniforms = useMemo(
-    () => ({
-      zenithColor: { value: new THREE.Color("#090e0d") },
-      horizonColor: { value: new THREE.Color("#101816") },
-      lowerColor: { value: new THREE.Color("#151812") },
-    }),
-    [],
-  );
-
-  return (
-    <mesh renderOrder={-10} frustumCulled={false}>
-      <sphereGeometry args={[24, 24, 12]} />
-      <shaderMaterial
-        side={THREE.BackSide}
-        depthWrite={false}
-        depthTest={false}
-        toneMapped={false}
-        uniforms={uniforms}
-        vertexShader={`
-          varying vec3 vBackdropDirection;
-
-          void main() {
-            vBackdropDirection = normalize(position);
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `}
-        fragmentShader={`
-          uniform vec3 zenithColor;
-          uniform vec3 horizonColor;
-          uniform vec3 lowerColor;
-          varying vec3 vBackdropDirection;
-
-          void main() {
-            float vertical = normalize(vBackdropDirection).y;
-            float downwardHaze = 1.0 - smoothstep(-0.58, 0.12, vertical);
-            float horizonBand = 1.0 - smoothstep(0.0, 0.42, abs(vertical + 0.04));
-            vec3 atmosphere = mix(zenithColor, lowerColor, downwardHaze);
-            atmosphere = mix(atmosphere, horizonColor, horizonBand * 0.48);
-            gl_FragColor = vec4(atmosphere, 1.0);
-            #include <colorspace_fragment>
-          }
-        `}
-      />
-    </mesh>
-  );
-}
-
-function createFeltTextures(): {
-  color: THREE.CanvasTexture;
-  bump: THREE.CanvasTexture;
-} {
-  const size = 512;
-  const colorCanvas = document.createElement("canvas");
-  colorCanvas.width = size;
-  colorCanvas.height = size;
-  const bumpCanvas = document.createElement("canvas");
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
-  const colorContext = colorCanvas.getContext("2d");
-  const bumpContext = bumpCanvas.getContext("2d");
-  if (!colorContext || !bumpContext) {
-    return {
-      color: configureRepeatingTexture(new THREE.CanvasTexture(colorCanvas), 4),
-      bump: configureRepeatingTexture(new THREE.CanvasTexture(bumpCanvas), 4),
-    };
-  }
-
-  colorContext.fillStyle = "#1b4c3a";
-  colorContext.fillRect(0, 0, size, size);
-  const image = colorContext.getImageData(0, 0, size, size);
-  const bumpImage = bumpContext.createImageData(size, size);
-  for (let index = 0; index < image.data.length; index += 4) {
-    const pixel = index / 4;
-    const x = pixel % size;
-    const y = Math.floor(pixel / size);
-    const weave =
-      Math.sin(x * 0.58) * 7 +
-      Math.sin(y * 0.72) * 6 +
-      (stableFeltNoise(x, y) - 0.5) * 28;
-    image.data[index] = clampColor(24 + weave * 0.82);
-    image.data[index + 1] = clampColor(70 + weave * 0.74);
-    image.data[index + 2] = clampColor(54 + weave * 0.66);
-    image.data[index + 3] = 255;
-
-    const bumpValue = clampColor(124 + weave * 2.1);
-    bumpImage.data[index] = bumpValue;
-    bumpImage.data[index + 1] = bumpValue;
-    bumpImage.data[index + 2] = bumpValue;
-    bumpImage.data[index + 3] = 255;
-  }
-  colorContext.putImageData(image, 0, 0);
-  bumpContext.putImageData(bumpImage, 0, 0);
-
-  colorContext.globalAlpha = 0.12;
-  colorContext.strokeStyle = "#a9cdae";
-  colorContext.lineWidth = 0.5;
-  for (let index = 0; index < 160; index += 1) {
-    const x = stableFeltNoise(index, 3) * size;
-    const y = stableFeltNoise(index, 7) * size;
-    const length = 22 + stableFeltNoise(index, 11) * 58;
-    colorContext.beginPath();
-    colorContext.moveTo(x, y);
-    colorContext.lineTo(x + length, y + (stableFeltNoise(index, 17) - 0.5) * 6);
-    colorContext.stroke();
-  }
-
-  const colorTexture = configureRepeatingTexture(
-    new THREE.CanvasTexture(colorCanvas),
-    4,
-  );
-  colorTexture.colorSpace = THREE.SRGBColorSpace;
-  const bumpTexture = configureRepeatingTexture(
-    new THREE.CanvasTexture(bumpCanvas),
-    4,
-  );
-  return { color: colorTexture, bump: bumpTexture };
-}
-
-function configureRepeatingTexture(
-  texture: THREE.CanvasTexture,
-  repeat: number,
-): THREE.CanvasTexture {
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(repeat, repeat);
-  texture.anisotropy = 8;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-function stableFeltNoise(left: number, right: number): number {
-  const value = Math.sin(left * 12.9898 + right * 78.233) * 43758.5453;
-  return value - Math.floor(value);
-}
-
-function clampColor(value: number): number {
-  return Math.max(0, Math.min(255, Math.round(value)));
-}
-
-function CenterTableMark() {
-  const loadedTexture = useCenterTableMarkTexture();
-  const texture =
-    loadedTexture ??
-    (centerTableMarkTextureEntry.didFail ? centerTableFallbackTexture() : null);
-
-  if (!texture) {
-    return null;
-  }
-
-  return (
-    <mesh
-      renderOrder={2}
-      rotation={[-Math.PI / 2, 0, 0]}
-      position={[0, 0.012, -0.12]}
-    >
-      <planeGeometry args={[3.44, 3.44]} />
-      <meshBasicMaterial
-        map={texture}
-        transparent
-        opacity={1}
-        depthWrite={false}
-        toneMapped={false}
-      />
-    </mesh>
-  );
 }
 
 function useCenterTableMarkTexture(): THREE.Texture | undefined {
@@ -1425,146 +1179,6 @@ function createCenterTableFallbackTexture(): THREE.CanvasTexture {
   texture.anisotropy = 4;
   texture.needsUpdate = true;
   return texture;
-}
-
-function TableRail() {
-  const railGeometry = useMemo(
-    () =>
-      new THREE.ExtrudeGeometry(
-        createSquareRingShape(tableRailOuterHalfSize, tableRailInnerHalfSize),
-        {
-          depth: tableRailHeight,
-          steps: 1,
-          bevelEnabled: true,
-          bevelSegments: 2,
-          bevelSize: tableRailBevelSize,
-          bevelThickness: 0.008,
-        },
-      ),
-    [],
-  );
-
-  useEffect(
-    () => () => {
-      railGeometry.dispose();
-    },
-    [railGeometry],
-  );
-
-  return (
-    <group>
-      <mesh
-        geometry={railGeometry}
-        rotation={[-Math.PI / 2, 0, 0]}
-        castShadow
-        receiveShadow
-      >
-        <meshStandardMaterial
-          color="#1f1c1a"
-          roughness={0.68}
-          metalness={0.02}
-          envMapIntensity={0.1}
-        />
-      </mesh>
-    </group>
-  );
-}
-
-function createSquareRingShape(outerHalfSize: number, innerHalfSize: number) {
-  const shape = new THREE.Shape();
-  shape.moveTo(-outerHalfSize, -outerHalfSize);
-  shape.lineTo(outerHalfSize, -outerHalfSize);
-  shape.lineTo(outerHalfSize, outerHalfSize);
-  shape.lineTo(-outerHalfSize, outerHalfSize);
-  shape.closePath();
-
-  const hole = new THREE.Path();
-  hole.moveTo(-innerHalfSize, -innerHalfSize);
-  hole.lineTo(-innerHalfSize, innerHalfSize);
-  hole.lineTo(innerHalfSize, innerHalfSize);
-  hole.lineTo(innerHalfSize, -innerHalfSize);
-  hole.closePath();
-  shape.holes.push(hole);
-  return shape;
-}
-
-function TableLampKey({ settings }: { settings: LightingDebugSettings }) {
-  const target = useMemo(() => new THREE.Object3D(), []);
-
-  return (
-    <>
-      <primitive object={target} position={[0, 0, 0]} />
-      <spotLight
-        castShadow
-        target={target}
-        intensity={settings.keyIntensity * 30}
-        color="#ffe5c4"
-        position={[settings.keyX, settings.keyY, settings.keyZ]}
-        distance={14}
-        decay={2}
-        angle={0.92}
-        penumbra={0.62}
-        shadow-mapSize={[1024, 1024]}
-        shadow-camera-near={0.5}
-        shadow-camera-far={12}
-        shadow-bias={-0.0002}
-        shadow-radius={1.5}
-      />
-    </>
-  );
-}
-
-function CameraShoulderFill({ intensity }: { intensity: number }) {
-  const lightRef = useRef<THREE.DirectionalLight>(null);
-  const { camera } = useThree();
-  const cameraRight = useMemo(() => new THREE.Vector3(), []);
-  const cameraUp = useMemo(() => new THREE.Vector3(), []);
-
-  useFrame(() => {
-    if (!lightRef.current) {
-      return;
-    }
-    cameraRight
-      .set(1, 0, 0)
-      .applyQuaternion(camera.quaternion)
-      .multiplyScalar(-0.18);
-    cameraUp
-      .set(0, 1, 0)
-      .applyQuaternion(camera.quaternion)
-      .multiplyScalar(0.42);
-    lightRef.current.position
-      .copy(camera.position)
-      .add(cameraRight)
-      .add(cameraUp);
-    lightRef.current.target.position.set(0, 0, 0);
-    lightRef.current.target.updateMatrixWorld();
-  });
-
-  return (
-    <directionalLight ref={lightRef} intensity={intensity} color="#fffaf3" />
-  );
-}
-
-function HandFaceFill({ intensity }: { intensity: number }) {
-  const lightPositions: Vec3[] = [
-    [0, 1.3, 4.2],
-    [4.2, 1.3, 0],
-    [0, 1.3, -4.2],
-    [-4.2, 1.3, 0],
-  ];
-
-  return (
-    <>
-      {lightPositions.map((position) => (
-        <directionalLight
-          key={position.join(",")}
-          intensity={intensity}
-          position={position}
-          color="#fff3e6"
-        />
-      ))}
-    </>
-  );
 }
 
 export function ThreeDebugPanel({
@@ -3057,7 +2671,7 @@ function AnimatedTile({
   return (
     <group ref={ref} position={from} rotation={fromRotation}>
       {motion === "drawConcealed" ? (
-        <FaceUpTileBlock tile={tile} faceVisible={!isDrawFaceHidden} />
+        <TileBlock faceUp tile={tile} faceVisible={!isDrawFaceHidden} />
       ) : motion === "flipReveal" ? (
         <TileBlock tile={tile} faceUp={isFlipFaceUp} />
       ) : (
@@ -3247,90 +2861,6 @@ function applyAnimatedTransform(
   );
 }
 
-function TileBlock({ tile, faceUp }: { tile: TileInstance; faceUp: boolean }) {
-  return faceUp ? <FaceUpTileBlock tile={tile} /> : <FaceDownTileBlock />;
-}
-
-function FaceUpTileBlock({
-  tile,
-  faceVisible = true,
-}: {
-  tile: TileInstance;
-  faceVisible?: boolean;
-}) {
-  const { enhancedTileMaterial } = useContext(VisualRenderContext);
-  const texture = useTileTexture(tileImage(tile));
-  const engravingHeight = useMemo(
-    () => (texture ? tileEngravingHeightTexture(texture) : undefined),
-    [texture],
-  );
-  const engravingProfile = tileEngravingProfile(tile);
-  return (
-    <group>
-      <TileBody orientation="faceUp" />
-      {texture ? (
-        <mesh
-          visible={faceVisible}
-          position={[
-            0,
-            tileSize.height / 2 + (enhancedTileMaterial ? 0.001 : 0.003),
-            0,
-          ]}
-          rotation={[-Math.PI / 2, 0, 0]}
-        >
-          <planeGeometry
-            args={[tileSize.width * 0.82, tileSize.depth * 0.86]}
-          />
-          {enhancedTileMaterial ? (
-            <EngravedArtworkMaterial
-              artwork={texture}
-              heightMap={engravingHeight}
-              profile={engravingProfile}
-            />
-          ) : (
-            <meshBasicMaterial
-              map={texture}
-              transparent
-              alphaTest={0.02}
-              toneMapped={false}
-              side={THREE.FrontSide}
-            />
-          )}
-        </mesh>
-      ) : null}
-    </group>
-  );
-}
-
-function useTileTexture(url: string): THREE.Texture | undefined {
-  const [texture, setTexture] = useState(
-    () => tileTextureCache.get(url)?.texture,
-  );
-
-  useEffect(() => {
-    const entry = ensureTileTextureLoading(url);
-    if (entry.texture) {
-      setTexture(entry.texture);
-      return;
-    }
-    if (entry.didFail) {
-      setTexture(undefined);
-      return;
-    }
-
-    setTexture(undefined);
-    const listener = (loadedTexture: THREE.Texture | undefined) =>
-      setTexture(loadedTexture);
-    entry.listeners.add(listener);
-
-    return () => {
-      entry.listeners.delete(listener);
-    };
-  }, [url]);
-
-  return texture;
-}
-
 function useTileTexturesReady(urls: string[]): boolean {
   const [isReady, setIsReady] = useState(() => areTileTexturesReady(urls));
 
@@ -3453,105 +2983,6 @@ function configureTileTexture(texture: THREE.Texture): void {
   texture.anisotropy = 4;
   texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
-}
-
-function FaceDownTileBlock() {
-  return (
-    <group>
-      <TileBody orientation="faceDown" />
-    </group>
-  );
-}
-
-function TileBody({ orientation }: { orientation: "faceUp" | "faceDown" }) {
-  const { enhancedTileMaterial: enhancedMaterial } =
-    useContext(VisualRenderContext);
-  const backDirection = orientation === "faceUp" ? -1 : 1;
-  const backThreshold = tileSize.height / 2 - tileBackThickness;
-
-  return (
-    <RoundedBox
-      castShadow
-      receiveShadow
-      args={[tileSize.width, tileSize.height, tileSize.depth]}
-      radius={tileCornerRadius}
-      smoothness={8}
-    >
-      <meshPhysicalMaterial
-        color="#ece4d4"
-        emissive={enhancedMaterial ? "#7a6753" : "#000000"}
-        emissiveIntensity={enhancedMaterial ? 0.08 : 0}
-        roughness={
-          enhancedMaterial ? 0.46 : orientation === "faceUp" ? 0.58 : 0.56
-        }
-        metalness={0}
-        envMapIntensity={enhancedMaterial ? 0.3 : 0.12}
-        clearcoat={enhancedMaterial ? 0.22 : 0}
-        clearcoatRoughness={0.34}
-        sheen={enhancedMaterial ? 0.08 : 0}
-        sheenColor="#fff4df"
-        sheenRoughness={0.72}
-        ior={1.47}
-        customProgramCacheKey={() =>
-          `mahjong-tile-body-${enhancedMaterial ? "resin" : "matte"}-${orientation}`
-        }
-        onBeforeCompile={(shader) => {
-          shader.vertexShader = shader.vertexShader.replace(
-            "#include <common>",
-            "#include <common>\nvarying vec3 vTileLocalPosition;",
-          );
-          shader.vertexShader = shader.vertexShader.replace(
-            "#include <begin_vertex>",
-            "#include <begin_vertex>\nvTileLocalPosition = position;",
-          );
-          shader.fragmentShader = shader.fragmentShader.replace(
-            "#include <common>",
-            "#include <common>\nvarying vec3 vTileLocalPosition;",
-          );
-          shader.fragmentShader = shader.fragmentShader.replace(
-            "vec4 diffuseColor = vec4( diffuse, opacity );",
-            `
-            vec3 tileIvory = ${enhancedMaterial ? "vec3(0.94, 0.905, 0.835)" : "vec3(0.925, 0.895, 0.83)"};
-            vec3 tileGreen = ${enhancedMaterial ? "vec3(0.0, 0.275, 0.1)" : "vec3(0.0, 0.33, 0.12)"};
-            float backMask = step(${backThreshold.toFixed(5)}, ${backDirection.toFixed(1)} * vTileLocalPosition.y);
-            vec3 tileUv = vec3(
-              abs(vTileLocalPosition.x) / ${(tileSize.width / 2).toFixed(5)},
-              abs(vTileLocalPosition.y) / ${(tileSize.height / 2).toFixed(5)},
-              abs(vTileLocalPosition.z) / ${(tileSize.depth / 2).toFixed(5)}
-            );
-            float sideEdge = max(tileUv.x, tileUv.z);
-            float bevelShade = smoothstep(0.74, 1.0, max(sideEdge, tileUv.y));
-            float faceLift = 1.0 - smoothstep(0.12, 0.92, length(tileUv.xz));
-            float backRim = smoothstep(0.56, 0.98, sideEdge) * (1.0 - smoothstep(0.94, 1.0, tileUv.y)) * backMask;
-            float backFaceGlow = (1.0 - smoothstep(0.14, 0.86, length(tileUv.xz))) * backMask;
-            float panelX = 1.0 - smoothstep(0.8, 0.86, tileUv.x);
-            float panelZ = 1.0 - smoothstep(0.84, 0.9, tileUv.z);
-            float facePanel = panelX * panelZ * (1.0 - backMask) * ${orientation === "faceUp" ? "1.0" : "0.0"};
-            float panelBorder = (smoothstep(0.68, 0.82, tileUv.x) + smoothstep(0.72, 0.86, tileUv.z)) * facePanel;
-            float materialNoise = fract(sin(dot(vTileLocalPosition.xz, vec2(31.7, 47.3))) * 43758.5453) - 0.5;
-            vec3 tileColor = mix(tileIvory, tileGreen, backMask);
-            tileColor = mix(tileColor, vec3(0.965, 0.94, 0.885), 0.16 * faceLift * (1.0 - backMask));
-            tileColor = mix(tileColor, ${enhancedMaterial ? "vec3(0.0, 0.355, 0.135)" : "vec3(0.0, 0.42, 0.16)"}, 0.12 * faceLift * backMask);
-            tileColor = mix(tileColor, ${enhancedMaterial ? "vec3(0.1, 0.5, 0.24)" : "vec3(0.16, 0.66, 0.32)"}, ${enhancedMaterial ? "0.13" : "0.2"} * backRim);
-            tileColor = mix(tileColor, vec3(0.03, 0.39, 0.15), 0.08 * backFaceGlow);
-            tileColor = mix(tileColor, vec3(0.89, 0.855, 0.78), 0.1 * facePanel);
-            tileColor *= 1.0 - 0.08 * min(panelBorder, 1.0);
-            tileColor *= 1.0 - ${enhancedMaterial ? "0.11" : "0.16"} * bevelShade;
-            tileColor += materialNoise * vec3(0.006, 0.005, 0.004);
-            vec4 diffuseColor = vec4(tileColor, opacity);
-            `,
-          );
-          shader.fragmentShader = shader.fragmentShader.replace(
-            "#include <roughnessmap_fragment>",
-            `
-            #include <roughnessmap_fragment>
-            roughnessFactor = clamp(roughnessFactor + materialNoise * ${enhancedMaterial ? "0.04" : "0.025"}, ${enhancedMaterial ? "0.38, 0.62" : "0.5, 0.7"});
-            `,
-          );
-        }}
-      />
-    </RoundedBox>
-  );
 }
 
 function easeOutCubic(value: number): number {
