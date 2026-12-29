@@ -214,7 +214,7 @@ const surfaces = {
     float mark = texture2D(sealMap,clamp(stamp+.5,0.,1.)).a;
     vec3 thread = mix(wool,vec3(.95,.95,.92),mark);
     diffuseColor.rgb = thread * mottling * edgeShade;
-    if (vLocal.y < -.012) diffuseColor.rgb = vec3(.23,.078,.032)*mottling;
+    if (vLocal.y < -.012) diffuseColor.rgb = vec3(.068,.022,.011)*mottling;
   `,
   maple: `
     vec2 p = abs(vLocal.xz);
@@ -222,10 +222,11 @@ const surfaces = {
     vec2 uvWood = vec2(min(p.x,p.y)*.36, width*.95-vLocal.y*.7);
     float rings = texture2D(surfaceMap,uvWood).r;
     float tone = smoothstep(.17,.89,rings);
-    vec3 maple = mix(vec3(.29,.084,.021),vec3(.77,.335,.099),tone);
+    // Dark walnut stain on the maple rail, with warm grain in direct light.
+    vec3 maple = mix(vec3(.057,.016,.008),vec3(.262,.096,.042),tone);
     float accent = 1.-smoothstep(.004,.007,abs(width-.049));
     float mitre = 1.-smoothstep(.002,.006,abs(p.x-p.y));
-    diffuseColor.rgb = mix(maple,vec3(.42,.029,.008),accent) * (1.-.41*mitre);
+    diffuseColor.rgb = mix(maple,vec3(.20,.016,.007),accent) * (1.-.41*mitre);
     diffuseColor.rgb *= .62+.38*smoothstep(-.2,.095,vLocal.y);
   `,
 };
