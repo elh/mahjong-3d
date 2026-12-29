@@ -178,7 +178,7 @@ const surfaces = {
     float edgeShade = 1.-.52*exp(-max(toRail,0.)*16.);
     vec3 wool = vec3(.085,.2,.163);
     // White pigment follows the wool nap and receives the tile shadows.
-    vec2 stamp = (p-vec2(0.,.58))*vec2(1.,-1.)/.70;
+    vec2 stamp = p * vec2(1.,-1.) / .82;
     float mark = texture2D(sealMap,clamp(stamp+.5,0.,1.)).a;
     vec3 thread = mix(wool,vec3(.95,.95,.92),mark);
     diffuseColor.rgb = thread * mottling * edgeShade;

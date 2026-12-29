@@ -1177,10 +1177,20 @@ function createCenterTableFallbackTexture(): THREE.CanvasTexture {
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.fillStyle = "white";
     context.font =
-      '700 360px "Noto Serif CJK TC", "Songti TC", "PingFang TC", serif';
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-    context.fillText("\u9ec3", canvas.width / 2, canvas.height / 2 + 16);
+      '600 292px "Noto Serif CJK TC", "Songti TC", "PingFang TC", serif';
+    const glyph = "黃";
+    const bounds = context.measureText(glyph);
+    context.fillText(
+      glyph,
+      (canvas.width +
+        bounds.actualBoundingBoxLeft -
+        bounds.actualBoundingBoxRight) /
+        2,
+      (canvas.height +
+        bounds.actualBoundingBoxAscent -
+        bounds.actualBoundingBoxDescent) /
+        2,
+    );
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
