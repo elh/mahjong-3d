@@ -36,17 +36,46 @@ const tileVaryings = `
   varying vec3 vCell;
   varying vec3 vRight;
   varying vec3 vDown;
+  varying vec4 vNeighbours;
 `;
 
 const tileFrame = `
   vCell = faceCell;
+  vNeighbours = neighbours;
   vRight = mat3(modelViewMatrix) * instanceMatrix[0].xyz;
   vDown = mat3(modelViewMatrix) * instanceMatrix[2].xyz;
 `;
 
+// Sample once per frame for the entire room. The gust bends the nearer
+// branches first, while the distant ones drift more slowly. Thin cloud
+// occasionally softens the direct light without changing the ambient fill.
+export function sampleBreeze(t: number, out: THREE.Vector4) {
+  const gust = 0.62 + 0.23 * Math.sin(t * 0.49) + 0.15 * Math.sin(t * 0.83);
+  const sway = Math.sin(t * 1.17) + 0.32 * Math.sin(t * 2.93);
+  const flutter = Math.sin(t * 2.12) + 0.33 * Math.sin(t * 4.52);
+  const cloud = Math.max(
+    0,
+    Math.sin(t * 0.17) * 0.7 + Math.sin(t * 0.31) * 0.3,
+  );
+  out.set(
+    0.014 * gust * sway,
+    0.008 * gust * flutter,
+    0.016 * Math.sin(t * 0.79) + 0.006 * gust * Math.sin(t * 1.93),
+    1 - 0.17 * cloud * cloud,
+  );
+}
+
 const projectedSun = `
   vec2 pane = (vRoom.xz - vRoom.y * sunSlope) * .1 + .5;
-  float windowLight = texture2D(daylight, pane).r;
+  // Project through the fixed window and two independently moving trees.
+  vec2 bend = (pane.yx - .5) * breeze.z * vec2(1.5,-1.);
+  vec2 nearUv = pane + breeze.xy + bend;
+  vec2 farUv = pane + vec2(breeze.z, breeze.x) * vec2(.51,.31) - .42*bend;
+  float glass = texture2D(daylight, pane).r;
+  float leaves = texture2D(daylight, nearUv).g;
+  float canopy = texture2D(daylight, farUv).b;
+  float transmission = max(.04, 1.-1.1*leaves) * (1.-canopy);
+  float windowLight = glass * transmission * breeze.w;
   float windowRadiance = .154 + windowLight * 1.14;
 `;
 
@@ -66,6 +95,7 @@ export function morningMaterial(
   finish: Finish,
   settings: DaylightSettings,
   sun: THREE.Texture,
+  breeze: THREE.Vector4,
   surface: THREE.Texture,
   {
     seal = null,
@@ -87,6 +117,7 @@ export function morningMaterial(
   material.customProgramCacheKey = () => `taipei-${finish}-${polished}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.daylight = { value: sun };
+    shader.uniforms.breeze = { value: breeze };
     shader.uniforms.sunSlope = {
       value: new THREE.Vector2(
         settings.keyX / settings.keyY,
@@ -100,7 +131,7 @@ export function morningMaterial(
         "#include <common>",
         `#include <common>
         ${coordinates}
-        ${tile ? `attribute vec3 faceCell;${tileVaryings}` : ""}`,
+        ${tile ? `attribute vec3 faceCell; attribute vec4 neighbours;${tileVaryings}` : ""}`,
       )
       .replace(
         "#include <project_vertex>",
@@ -115,6 +146,7 @@ export function morningMaterial(
         `#include <common>
         ${coordinates}
         uniform sampler2D daylight;
+        uniform vec4 breeze;
         uniform sampler2D surfaceMap;
         uniform sampler2D sealMap;
         uniform vec2 sunSlope;
@@ -178,7 +210,7 @@ const surfaces = {
     float edgeShade = 1.-.52*exp(-max(toRail,0.)*16.);
     vec3 wool = vec3(.085,.2,.163);
     // White pigment follows the wool nap and receives the tile shadows.
-    vec2 stamp = p * vec2(1.,-1.) / .82;
+    vec2 stamp = p * vec2(1.,-1.) / 1.64;
     float mark = texture2D(sealMap,clamp(stamp+.5,0.,1.)).a;
     vec3 thread = mix(wool,vec3(.95,.95,.92),mark);
     diffuseColor.rgb = thread * mottling * edgeShade;
@@ -269,6 +301,13 @@ const finishing = {
     outgoingLight *= 1.-rim*side*(.33*shoulder+.24*corner);
     outgoingLight *= 1.-.26*side*(1.-above);
     outgoingLight += gleam * mix(vec3(.054,.051,.047),vec3(.004,.051,.029),back);
+
+    // The rounded edges lose soft fill only where a neighbour blocks it.
+    // Preserve the direct sun along the exposed lip of the green backing.
+    vec4 gaps = vec4(.1095+vLocal.x,.1095-vLocal.x,.075+vLocal.y,.075-vLocal.y);
+    vec4 shade = 1.-smoothstep(vec4(0.),vec4(.032,.032,.044,.044),gaps);
+    float occlusion = min(1.,dot(shade,vNeighbours));
+    outgoingLight *= 1.-occlusion*(.3-.09*windowLight);
   `,
   baize: `
     // Long warm light catches the tips of the wool fibres.

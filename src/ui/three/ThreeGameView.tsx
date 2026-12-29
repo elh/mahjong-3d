@@ -227,6 +227,7 @@ type ThreeGameViewProps = {
   sceneReadyMode?: "raf" | "timer";
   screenSaverFrameDriver?: boolean;
   screenSaverPreview?: boolean;
+  animateDaylight?: boolean;
   allowInitialRenderWhilePaused?: boolean;
   preserveSceneOnRoundChange?: boolean;
   tableFlipDebug?: boolean;
@@ -256,6 +257,7 @@ export function ThreeGameView({
   sceneReadyMode = "raf",
   screenSaverFrameDriver = false,
   screenSaverPreview = false,
+  animateDaylight = false,
   allowInitialRenderWhilePaused = false,
   preserveSceneOnRoundChange = false,
   tableFlipDebug = false,
@@ -765,6 +767,7 @@ export function ThreeGameView({
               polished={visualDebug.enhancedTileMaterial}
               flipping={isTableFlipMotionActive}
               preview={screenSaverPreview}
+              animateDaylight={animateDaylight && !effectiveRenderPaused}
             >
               {!tableFlipEnabled || !isTableFlipMotionActive ? (
                 <TableSurface />

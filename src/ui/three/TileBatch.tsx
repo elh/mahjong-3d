@@ -19,6 +19,7 @@ import {
   tileFace,
   type TileFace,
   faceCells,
+  packContacts,
   packTiles,
 } from "./tileInstances";
 
@@ -102,7 +103,12 @@ export function TileBatch({
       3,
     );
     copy.setAttribute("faceCell", cells);
-    return { copy, cells };
+    const neighbours = new THREE.InstancedBufferAttribute(
+      new Float32Array(capacity * 4),
+      4,
+    ).setUsage(THREE.DynamicDrawUsage);
+    copy.setAttribute("neighbours", neighbours);
+    return { copy, cells, neighbours };
   }, [geometry]);
   useEffect(() => () => mesh.copy.dispose(), [mesh]);
   // Three has updated the whole scene at this point, including this tick's
@@ -114,6 +120,7 @@ export function TileBatch({
       const tiles = batch.current;
       if (!tiles) return;
       packTiles(roots, tiles, mesh.cells);
+      packContacts(tiles, mesh.neighbours);
       if (shadow.current) {
         if (shadow.current.instanceMatrix !== tiles.instanceMatrix) {
           tiles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

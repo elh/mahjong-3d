@@ -1079,6 +1079,9 @@ function SimApp({
           sceneReadyMode={runtimeOptions.isScreenSaver ? "timer" : "raf"}
           screenSaverFrameDriver={runtimeOptions.nativeFrameDriverEnabled}
           screenSaverPreview={runtimeOptions.isPreview}
+          animateDaylight={
+            !prefersReducedMotion && runtimeOptions.isPlaybackActive
+          }
           allowInitialRenderWhilePaused={
             runtimeOptions.allowInitialRenderWhilePaused
           }

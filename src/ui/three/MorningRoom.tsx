@@ -10,13 +10,17 @@ import {
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
-import { type DaylightSettings, morningMaterial } from "./morningMaterials";
+import {
+  type DaylightSettings,
+  morningMaterial,
+  sampleBreeze,
+} from "./morningMaterials";
 import { TileBatch } from "./TileBatch";
 
 const root = `${import.meta.env.BASE_URL ?? "/"}morning/`;
 const modelUrl = `${root}table.glb`;
 const probeUrl = `${root}window.hdr`;
-const maps = ["sun", "wool", "maple"].map((name) => `${root}${name}.jpg`);
+const maps = ["daylight", "wool", "maple"].map((name) => `${root}${name}.jpg`);
 if (typeof document !== "undefined") {
   useLoader.preload(GLTFLoader, modelUrl);
   useLoader.preload(HDRLoader, probeUrl);
@@ -62,6 +66,7 @@ export function MorningRoom({
   polished,
   flipping,
   preview,
+  animateDaylight,
 }: {
   children: ReactNode;
   settings: DaylightSettings;
@@ -70,11 +75,14 @@ export function MorningRoom({
   polished: boolean;
   flipping: boolean;
   preview: boolean;
+  animateDaylight: boolean;
 }) {
   const { scene } = useLoader(GLTFLoader, modelUrl);
   const probe = useLoader(HDRLoader, probeUrl);
   const [sun, wool, maple] = useLoader(THREE.TextureLoader, maps);
   const bounce = useRef<THREE.DirectionalLight>(null);
+  const elapsed = useRef(0);
+  const breeze = useMemo(() => new THREE.Vector4(0, 0, 0, 1), []);
   const finishes = useMemo(() => {
     for (const texture of [wool, maple]) {
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
@@ -82,14 +90,16 @@ export function MorningRoom({
     }
     probe.mapping = THREE.EquirectangularReflectionMapping;
     const materials = {
-      tile: morningMaterial("ivory", settings, sun, atlas, { polished }),
-      felt: morningMaterial("baize", settings, sun, wool, { seal }),
-      rail: morningMaterial("maple", settings, sun, maple),
+      tile: morningMaterial("ivory", settings, sun, breeze, atlas, {
+        polished,
+      }),
+      felt: morningMaterial("baize", settings, sun, breeze, wool, { seal }),
+      rail: morningMaterial("maple", settings, sun, breeze, maple),
     };
     if (settings.environment)
       for (const material of Object.values(materials)) material.envMap = probe;
     return materials;
-  }, [sun, atlas, polished, wool, maple, seal, probe, settings]);
+  }, [sun, breeze, atlas, polished, wool, maple, seal, probe, settings]);
   useEffect(
     () => () => {
       for (const material of Object.values(finishes)) material.dispose();
@@ -105,8 +115,12 @@ export function MorningRoom({
     }),
     [scene, finishes],
   );
-  useFrame(({ camera }) => {
+  useFrame(({ camera }, delta) => {
     if (bounce.current) bounce.current.position.copy(camera.position);
+    if (animateDaylight && !preview) {
+      elapsed.current += Math.min(delta, 0.1);
+      sampleBreeze(elapsed.current, breeze);
+    }
   });
   const resolution = preview ? 1024 : 2048;
   return (

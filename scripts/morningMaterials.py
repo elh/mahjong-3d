@@ -54,15 +54,20 @@ u = across + ripple
 def edge(x,d=.078):
     return .5+.5*np.tanh(x/d)
 # Widen the opening without stretching the foliage or frame members.
-left, right = -1.61, 1.70
+centre, half_width = .045, 3.31 * 1.33 / 2
+left, right = centre - half_width, centre + half_width
 sun = edge(u-left)*edge(right-u)
 sun -= .86*edge(u-right+.54,.055)*edge(right-.385-u,.055)
 sun += .53*edge(u-left+.31)*edge(left-.14-u)
 sun *= edge(3.0-along-.29*u,.23) * edge(along+3.75+.3*u,.16)
 sun *= 1-.60*edge(along+.29*u+2.44)*edge(-along-.29*u-2.19)
-canopy = Image.new('L',(N,N))
-pen = ImageDraw.Draw(canopy)
-for ox,oy in [(312,247),(460,138),(725,704),(349,665),(828,588),(488,502),(132,427)]:
+# Each branch belongs to a whole plane of foliage. Keep the two silhouettes
+# independent of the glass so their shadows can sway past one another.
+canopies = [Image.new('L',(N,N)) for _ in range(2)]
+branches = [(312,247),(460,138),(725,704),(349,665),(828,588),(488,502),
+            (132,427),(574,255),(250,490),(607,733),(815,411)]
+for index,(ox,oy) in enumerate(branches):
+    pen = ImageDraw.Draw(canopies[index % 2])
     for branch in range(6):
         a = rng.uniform(-pi,pi)
         for i in range(9):
@@ -74,12 +79,14 @@ for ox,oy in [(312,247),(460,138),(725,704),(349,665),(828,588),(488,502),(132,4
             pts = [(bx + cos(direction)*l*(.5+.5*cos(t))-sin(direction)*w*sin(t),
                     by + sin(direction)*l*(.5+.5*cos(t))+cos(direction)*w*sin(t)) for t in np.arange(0,6.28,.42)]
             pen.polygon(pts,fill=int(rng.uniform(102,234)))
-foliage = np.array(canopy.filter(ImageFilter.GaussianBlur(7.5)))/255
+near = canopies[0].filter(ImageFilter.GaussianBlur(6))
+far = canopies[1].filter(ImageFilter.GaussianBlur(10))
 caustic = .94 + .042*noise(96)+.043*noise(201)+.026*noise(467)
-sun *= (1-1.16*foliage)*caustic
+sun *= caustic
 # Refraction from the embossed glass in the upper sash.
 sheen = abs(noise(42) + .4*noise(116))
 sun *= .82 + .28*np.exp(-sheen*1.8) + .082*noise(58) + .082*noise(160)
-sun += .24*edge(u-right+.03)*edge(right+.60-u)*edge(along+3.1,.5)*edge(.05-along,.27)*(1-foliage)
+sun += .24*edge(u-right+.03)*edge(right+.60-u)*edge(along+3.1,.5)*edge(.05-along,.27)
 sun += .31*edge(left-.40-u)*edge(u-left+1.)*edge(along-1.8,.5)
-mono(sun).save(out/'sun.jpg',quality=93)
+# Independent data channels, no chroma subsampling at the frame edges.
+Image.merge('RGB', (mono(sun),near,far)).save(out/'daylight.jpg',quality=94,subsampling=0)
