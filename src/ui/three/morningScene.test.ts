@@ -11,6 +11,11 @@ import {
   tileSize,
 } from "./tableLayout";
 import {
+  glazedFurniture,
+  roomTargetSize,
+  slattedShell,
+} from "./teahouseDetails";
+import {
   atlasColumns,
   atlasRows,
   blankCell,
@@ -28,6 +33,77 @@ async function loadTeahouse() {
 }
 
 describe("Morning in Taipei", () => {
+  test("the room fits the viewport within its own full and preview pixel limits", () => {
+    expect(roomTargetSize(1920, 1080, false)).toEqual({
+      width: 1200,
+      height: 675,
+    });
+    expect(roomTargetSize(1080, 1920, false)).toEqual({
+      width: 675,
+      height: 1200,
+    });
+    expect(roomTargetSize(800, 600, true)).toEqual({ width: 280, height: 210 });
+    expect(roomTargetSize(800, 600, false)).toEqual({
+      width: 800,
+      height: 600,
+    });
+    expect(roomTargetSize(0, 0, true)).toEqual({ width: 1, height: 1 });
+  });
+
+  test("raised wood stays on the window wall and within its atlas panel", async () => {
+    const { scene } = await loadTeahouse();
+    const source = (scene.getObjectByName("Teahouse") as THREE.Mesh).geometry;
+    const originalCount = source.attributes.position.count;
+    const shell = slattedShell(source);
+    const { position, uv, color } = shell.attributes;
+    expect(source.attributes.position.count).toBe(originalCount);
+    expect(uv.count).toBe(position.count);
+    expect(color.count).toBe(position.count);
+    expect(shell.groups).toHaveLength(0);
+    expect(shell.index!.count / 3).toBeLessThan(2500);
+    const relief = new THREE.Box3();
+    const samples = new THREE.Box2();
+    for (let i = originalCount; i < position.count; i++) {
+      relief.expandByPoint(
+        new THREE.Vector3().fromBufferAttribute(position, i),
+      );
+      samples.expandByPoint(new THREE.Vector2(uv.getX(i), uv.getY(i)));
+    }
+    expect(relief.min.z).toBeCloseTo(-8.1);
+    expect(relief.max.z - relief.min.z).toBeGreaterThan(0.1);
+    expect(relief.max.z).toBeLessThan(-7.9);
+    expect(samples.min.x).toBeGreaterThan(0);
+    expect(samples.max.x).toBeLessThan(0.5);
+    expect(samples.min.y).toBeGreaterThan(2 / 3);
+    expect(samples.max.y).toBeLessThan(5 / 6);
+  });
+
+  test("window highlights use the existing furniture mesh without modifying the cached bake", async () => {
+    const { scene } = await loadTeahouse();
+    const source = (scene.getObjectByName("Furniture") as THREE.Mesh).geometry;
+    const baked = source.attributes.color.array.slice();
+    const detailed = glazedFurniture(source);
+    const { normal, position, finish } = detailed.attributes;
+    expect(source.hasAttribute("finish")).toBe(false);
+    expect(source.attributes.color.array).toEqual(baked);
+    expect(position.array).toEqual(source.attributes.position.array);
+    expect(detailed.index!.count).toBe(source.index!.count);
+    expect(normal.count).toBe(position.count);
+    expect(finish.count).toBe(position.count);
+    const glaze = new THREE.Box3();
+    for (let i = 0; i < finish.count; i++) {
+      if (finish.getX(i) > 0.5)
+        glaze.expandByPoint(
+          new THREE.Vector3().fromBufferAttribute(position, i),
+        );
+    }
+    expect(glaze.isEmpty()).toBe(false);
+    expect(glaze.min.y).toBeGreaterThan(-1.075);
+    expect(glaze.max.y).toBeCloseTo(-0.149);
+    expect(glaze.min.x).toBeGreaterThan(5);
+    expect(glaze.max.x).toBeLessThan(7.3);
+  });
+
   test("the teahouse has one textured shell and one lit furniture mesh", async () => {
     const { scene } = await loadTeahouse();
     const meshes: THREE.Mesh[] = [];

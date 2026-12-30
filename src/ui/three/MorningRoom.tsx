@@ -134,14 +134,14 @@ export function MorningRoom({
       ) : null}
       <ambientLight color="#ffeedf" intensity={settings.ambientIntensity} />
       <hemisphereLight
-        color="#c8e4ff"
+        color="#93c3d6"
         groundColor="#b28354"
         intensity={settings.fillIntensity}
       />
       <directionalLight
         castShadow
         position={[settings.keyX, settings.keyY, settings.keyZ]}
-        color="#ffde9e"
+        color="#ffdb89"
         intensity={settings.keyIntensity}
         shadow-mapSize={[shadowMapSize, shadowMapSize]}
         shadow-camera-near={0.5}

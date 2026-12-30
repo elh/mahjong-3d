@@ -14,14 +14,14 @@ export type DaylightSettings = {
 };
 
 export const morningLight: DaylightSettings = {
-  ambientIntensity: 0.36,
-  fillIntensity: 0.67,
-  keyIntensity: 5.55,
+  ambientIntensity: 0.155,
+  fillIntensity: 0.5,
+  keyIntensity: 6.2,
   keyX: -4.4,
   keyY: 5.25,
   keyZ: -5.6,
-  cameraFillIntensity: 0.48,
-  handFaceFillIntensity: 0.86,
+  cameraFillIntensity: 0.35,
+  handFaceFillIntensity: 0.67,
   environment: true,
 };
 
@@ -76,7 +76,7 @@ const projectedSun = `
   float canopy = texture2D(daylight, farUv).b;
   float transmission = max(.04, 1.-1.1*leaves) * (1.-canopy);
   float windowLight = glass * transmission * breeze.w;
-  float windowRadiance = .154 + windowLight * 1.14;
+  float windowRadiance = .066 + windowLight * 1.19;
 `;
 
 // Keep Three's standard BRDF, image-based lighting, PCF and tone mapping.

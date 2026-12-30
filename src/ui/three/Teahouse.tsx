@@ -4,6 +4,12 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { sceneMode } from "../sceneMode";
 import { Incense } from "./Incense";
+import {
+  furnitureMaterial,
+  glazedFurniture,
+  roomTargetSize,
+  slattedShell,
+} from "./teahouseDetails";
 
 const base = `${import.meta.env.BASE_URL ?? "/"}morning/teahouse`;
 const model = `${base}.glb`;
@@ -24,29 +30,33 @@ function bakedRoom(source: THREE.Group, texture: THREE.Texture) {
     map: texture,
     vertexColors: true,
   });
-  const furniture = new THREE.MeshBasicMaterial({
-    vertexColors: true,
-    side: THREE.DoubleSide,
-  });
-  const copy = source.clone();
-  copy.traverse((part) => {
-    if (part instanceof THREE.Mesh) {
-      part.material = part.name === "Furniture" ? furniture : plaster;
-    }
-  });
-  room.add(copy);
+  const furniture = furnitureMaterial();
+  // Both meshes are exported in room coordinates. The loader owns the
+  // originals, so dispose only the two detailed geometries created here.
+  const shell = slattedShell(roomGeometry(source, "Teahouse"));
+  const props = glazedFurniture(roomGeometry(source, "Furniture"));
+  room.add(new THREE.Mesh(shell, plaster), new THREE.Mesh(props, furniture));
   return {
     room,
-    tip: copy.getObjectByName("IncenseTip")?.position,
+    tip: source.getObjectByName("IncenseTip")?.position,
     dispose() {
+      shell.dispose();
+      props.dispose();
       plaster.dispose();
       furniture.dispose();
     },
   };
 }
 
-// Composite the softly focused room at the far plane so the game can
-// stay sharp at full resolution without rendering the room at Retina size.
+function roomGeometry(source: THREE.Group, name: string) {
+  const part = source.getObjectByName(name);
+  if (!(part instanceof THREE.Mesh))
+    throw new Error(`Missing teahouse mesh: ${name}`);
+  return part.geometry as THREE.BufferGeometry;
+}
+
+// One bilinear sample keeps the furniture legible at the capped resolution.
+// The far plane lets the table and tiles stay sharp at full canvas size.
 const vertexShader = `
   varying vec2 sampleUv;
   void main() {
@@ -58,14 +68,17 @@ const vertexShader = `
 const fragmentShader = `
   varying vec2 sampleUv;
   uniform sampler2D room;
-  uniform vec2 radius;
   void main() {
-    vec2 other = radius * vec2(1., -1.);
-    vec3 rgb = texture2D(room, sampleUv + radius).rgb
-             + texture2D(room, sampleUv - radius).rgb
-             + texture2D(room, sampleUv + other).rgb
-             + texture2D(room, sampleUv - other).rgb;
-    gl_FragColor = vec4(.25 * rgb, 1.);
+    // Warm the bright window and glaze while keeping the shaded wood cool.
+    // Apply the falloff here so it never darkens the tabletop or tile faces.
+    vec3 rgb = texture2D(room, sampleUv).rgb;
+    float luma = dot(rgb, vec3(.24, .68, .08));
+    float gold = smoothstep(.16, .62, luma);
+    vec2 offset = sampleUv - .5;
+    float vignette = 1. - .38 * smoothstep(.11, .57, dot(offset, offset));
+    rgb = rgb * vec3(.66, .64, .60) + luma * vec3(.04, .087, .124);
+    rgb = (rgb + vec3(.91, .59, .22) * gold) * vignette + vec3(.002, .0024, .0026);
+    gl_FragColor = vec4(rgb, 1.);
     #include <colorspace_fragment>
   }
 `;
@@ -82,24 +95,15 @@ export function Teahouse({
   const interior = useMemo(() => bakedRoom(scene, texture), [scene, texture]);
   const { width, height } = useThree((state) => state.size);
   const { target, lastView } = useMemo(() => {
-    const scale = Math.min(
-      1,
-      (preview ? 280 : 960) / Math.max(width, height, 1),
-    );
-    const target = new THREE.WebGLRenderTarget(
-      Math.max(1, Math.round(width * scale)),
-      Math.max(1, Math.round(height * scale)),
-      { colorSpace: THREE.SRGBColorSpace, samples: preview ? 0 : 4 },
-    );
+    const size = roomTargetSize(width, height, preview);
+    const target = new THREE.WebGLRenderTarget(size.width, size.height, {
+      colorSpace: THREE.SRGBColorSpace,
+      samples: preview ? 0 : 4,
+    });
     return { target, lastView: new THREE.Matrix4() };
   }, [width, height, preview]);
   const uniforms = useMemo(
-    () => ({
-      room: { value: target.texture },
-      radius: {
-        value: new THREE.Vector2(0.58 / target.width, 0.58 / target.height),
-      },
-    }),
+    () => ({ room: { value: target.texture } }),
     [target],
   );
   const view = useMemo(() => new THREE.Matrix4(), []);
