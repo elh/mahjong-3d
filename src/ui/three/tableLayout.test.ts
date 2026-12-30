@@ -15,6 +15,8 @@ import {
   createThreeTableLayout,
   discardDropPosition,
   discardFallPosition,
+  discardFlightSeconds,
+  considerationSeconds,
   discardFlickAngularVelocity,
   discardFlickVelocity,
   playerDrawStagingPosition,
@@ -187,7 +189,10 @@ describe("3D table layout", () => {
           discardEvent.tile,
           discardEvent.player,
         ),
-        delayMs: 420,
+        delayMs:
+          1000 *
+          (discardAnimation.timing!.delay +
+            discardFlightSeconds * discardAnimation.timing!.tempo),
       });
       expect(discardAnimation.flick!.angularVelocity[0]).toBe(0);
       expect(discardAnimation.flick!.angularVelocity[2]).toBe(0);
@@ -222,6 +227,64 @@ describe("3D table layout", () => {
         1,
       );
     }
+  });
+
+  test("subtle, repeatable turn variations always use the original corner and impulse", () => {
+    const { events } = simulateRound({
+      seed: "bench-0015",
+      bots: createBaselineBots(),
+    });
+    const at = (i: number) =>
+      createThreeTableLayout(
+        replayEvents(events, i),
+        events[i],
+        replayEvents(events, i - 1),
+        events[i + 1],
+      ).animations;
+    const heights = new Set<number>();
+    let pauses = 0;
+    let freshReturns = 0;
+    for (const [i, event] of events.entries()) {
+      if (event.type !== "tileDiscarded") continue;
+      const moves = at(i);
+      expect(at(i)).toEqual(moves);
+      const { flick, timing } = moves[0];
+      heights.add(timing!.lift);
+      expect(flick!.position).toEqual(discardFallPosition(event.player));
+      expect(flick!.rotation).toEqual([0, (event.player * Math.PI) / 2, 0]);
+      expect(flick!.linearVelocity).toEqual(
+        discardFlickVelocity(event.tile, event.player),
+      );
+      expect(flick!.angularVelocity).toEqual(
+        discardFlickAngularVelocity(event.tile, event.player),
+      );
+      expect(flick!.delayMs).toBeCloseTo(
+        1000 * (timing!.delay + discardFlightSeconds * timing!.tempo),
+      );
+      expect(flick!.delayMs).toBeLessThan(800);
+      const considered = moves.filter((a) => a.timing?.consider);
+      if (timing!.delay) {
+        pauses++;
+        expect(considered).toHaveLength(1);
+        expect(event.consideredTileId).toBe(considered[0].tile.id);
+        expect(timing!.delay).toBe(considerationSeconds);
+        expect(considered[0].timing!.delay).toBeGreaterThan(
+          considerationSeconds,
+        );
+      }
+      const prev = events[i - 1];
+      if (prev.type === "tileDrawn" && prev.tile.id === event.tile.id) {
+        freshReturns++;
+        const draw = at(i - 1);
+        expect(draw).toHaveLength(1);
+        expect(moves).toHaveLength(1);
+        expect(moves[0].from).toEqual(draw[0].to);
+        expect(timing!.delay).toBe(0);
+      }
+    }
+    expect(heights.size).toBeGreaterThan(1);
+    expect(pauses).toBeGreaterThan(0);
+    expect(freshReturns).toBeGreaterThan(0);
   });
 
   test("keeps live wall draw origins in their seeded physical slots", () => {

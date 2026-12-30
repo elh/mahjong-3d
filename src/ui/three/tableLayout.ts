@@ -1,5 +1,6 @@
 import type { GameEvent } from "../../sim/events";
 import type { ReplayState } from "../../sim/replay";
+import { createSeededRng } from "../../sim/rng";
 import type { Meld, PlayerId } from "../../sim/state";
 import {
   createTestScenarioWalls,
@@ -61,7 +62,14 @@ export type TileAnimation = {
   };
   flipAxis?: Vec3;
   faceUp?: boolean;
+  timing?: {
+    delay: number;
+    tempo: number;
+    lift: number;
+    consider?: boolean;
+  };
   motion?:
+    | "adjust"
     | "arc"
     | "drawConcealed"
     | "discardToss"
@@ -89,6 +97,8 @@ export const railWidth = 0.196;
 export const railHeight = 0.095;
 export const tableSlabDepth = 0.24;
 
+export const discardFlightSeconds = 0.42;
+export const considerationSeconds = 0.27;
 const tableY = tileSize.height / 2 + 0.01;
 const handRadius = 3.12;
 // Keep the same clearance to the rail as the upright hand when it lays flat.
@@ -130,7 +140,87 @@ export function createThreeTableLayout(
     currentEvent,
     nextEvent,
   );
+  // Keep both sides of the gap in motion while a tile enters or leaves the row.
+  if (
+    currentEvent?.phase === "turn" &&
+    (currentEvent.type === "tileDrawn" || currentEvent.type === "tileDiscarded")
+  ) {
+    const prior = new Map(previousTiles.map((t) => [t.tile.id, t]));
+    for (const placement of tiles) {
+      if (
+        placement.owner !== "hand" ||
+        placement.player !== currentEvent.player
+      )
+        continue;
+      const from = prior.get(placement.tile.id);
+      if (from?.owner !== "hand" || placementsMatch(from, placement)) continue;
+      animations.push({
+        tile: placement.tile,
+        event: currentEvent,
+        from: from.position,
+        to: placement.position,
+        fromRotation: from.rotation,
+        toRotation: placement.rotation,
+        motion: "adjust",
+      });
+    }
+  }
+  timeTileAnimations(animations, replay.seed);
   return { tiles, animations };
+}
+
+// Timing is cosmetic. It never advances the game RNG or changes the original
+// corner, release angle, velocity or spin of the discard.
+function timeTileAnimations(animations: TileAnimation[], seed = "") {
+  const first = animations[0];
+  if (!first || first.event.phase !== "turn") return;
+  const event = first.event;
+  if (!("player" in event)) return;
+  const seat = createSeededRng(`${seed}:seat:${event.player}`);
+  const rng = createSeededRng(
+    [seed, event.turn, event.type, event.player, first.tile.id].join(":"),
+  );
+  const alternative =
+    event.type === "tileDiscarded" &&
+    event.consideredTileId &&
+    rng.next() < 0.14 &&
+    animations.some(
+      (a) => a.motion === "adjust" && a.tile.id === event.consideredTileId,
+    )
+      ? event.consideredTileId
+      : undefined;
+  const pause = alternative ? considerationSeconds : 0;
+  const tempo = 0.94 + 0.07 * seat.next() + 0.05 * rng.next();
+  const lift = 0.025 * seat.next() + 0.04 * rng.next();
+  let stagger = 0;
+  for (const a of animations) {
+    if (a.motion === "adjust") {
+      a.timing = {
+        delay: event.type === "tileDiscarded" ? pause + 0.16 : 0.1,
+        tempo,
+        lift: 0,
+        consider: a.tile.id === alternative,
+      };
+    } else if (a.flick) {
+      a.timing = { delay: pause, tempo, lift };
+      a.flick.delayMs = 1000 * (pause + discardFlightSeconds * tempo);
+    } else if (event.type === "winDeclared" && a.motion !== "flipReveal") {
+      a.timing = {
+        delay: a.tile.id === event.tile.id ? 0.24 : 0.008 * stagger++,
+        tempo: 1,
+        lift: 0,
+      };
+    } else if (event.type === "claimMade" || a.motion === "drawConcealed") {
+      a.timing = {
+        delay:
+          event.type === "claimMade" && a.motion !== "claimToss"
+            ? 0.08 + 0.045 * stagger++
+            : 0,
+        tempo,
+        lift,
+      };
+    }
+  }
 }
 
 function createStaticThreeTableLayout(
@@ -138,7 +228,7 @@ function createStaticThreeTableLayout(
   currentEvent?: GameEvent,
   nextEvent?: GameEvent,
 ): TilePlacement[] {
-  const stagedDraw = stagedWinningDraw(currentEvent, nextEvent);
+  const stagedDraw = stagedHandDraw(currentEvent, nextEvent);
   const winningTileOwners = winningTileOwnerMap(replay);
   const tiles: TilePlacement[] = [
     ...layoutWall(replay.wall, "wall", replay.seed),
@@ -170,6 +260,7 @@ function createStaticThreeTableLayout(
             ? layoutPlayerAreaWithStagedDraw(
                 player.hand,
                 stagedDraw.tile,
+                nextEvent?.type === "tileDiscarded",
                 player.melds,
                 player.flowers,
                 player.id,
@@ -400,6 +491,7 @@ function layoutPlayerArea(
 function layoutPlayerAreaWithStagedDraw(
   hand: readonly TileInstance[],
   stagedTile: TileInstance,
+  quickReturn: boolean,
   melds: readonly Meld[],
   flowers: readonly TileInstance[],
   player: PlayerId,
@@ -420,7 +512,14 @@ function layoutPlayerAreaWithStagedDraw(
       tile: stagedTile,
       owner: "hand",
       player,
-      position: playerDrawStagingPosition(player, finalHandPosition),
+      position: quickReturn
+        ? playerHandRowPosition(
+            player,
+            concealedHand.length + 1,
+            concealedHand.length,
+            handRadius,
+          )
+        : playerDrawStagingPosition(player, finalHandPosition),
       rotation: playerHandTileRotation(player),
       faceUp: true,
       physics: false,
@@ -706,9 +805,9 @@ function currentEventAnimations(
         event.player,
         finalPosition,
       );
-      const stagesWinningDraw =
+      const stagesDraw =
         event.type === "tileDrawn" &&
-        stagedWinningDraw(event, nextEvent)?.tile.id === tile.id;
+        stagedHandDraw(event, nextEvent)?.tile.id === tile.id;
       return {
         tile,
         event,
@@ -718,7 +817,7 @@ function currentEventAnimations(
         toRotation:
           finalPlacement?.rotation ?? playerHandTileRotation(event.player),
         drawStaging: {
-          position: stagesWinningDraw ? finalPosition : drawStaging,
+          position: stagesDraw ? finalPosition : drawStaging,
         },
         motion: "drawConcealed",
       };
@@ -754,7 +853,7 @@ function currentEventAnimations(
             event.tile,
             event.player,
           ),
-          delayMs: 420,
+          delayMs: discardFlightSeconds * 1000,
         },
       },
     ];
@@ -999,15 +1098,15 @@ function winningTileAnimations(
   });
 }
 
-function stagedWinningDraw(
+function stagedHandDraw(
   event: GameEvent | undefined,
   nextEvent: GameEvent | undefined,
 ): Extract<GameEvent, { type: "tileDrawn" }> | undefined {
   if (
     event?.type !== "tileDrawn" ||
-    nextEvent?.type !== "winDeclared" ||
+    (nextEvent?.type !== "tileDiscarded" &&
+      !(nextEvent?.type === "winDeclared" && nextEvent.from === undefined)) ||
     nextEvent.player !== event.player ||
-    nextEvent.from !== undefined ||
     nextEvent.tile.id !== event.tile.id
   ) {
     return undefined;

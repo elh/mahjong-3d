@@ -45,6 +45,9 @@ import {
 } from "./tableFlip";
 import {
   createThreeTableLayout,
+  discardFlightSeconds,
+  considerationSeconds,
+  type TileAnimation,
   playerForward,
   playerRight,
   railHeight,
@@ -295,7 +298,6 @@ export function ThreeGameView({
     useState(false);
   const responsivePreset = useResponsiveCameraPreset();
   const cameraPreset = still?.camera ?? responsivePreset;
-  const lastEventIndexRef = useRef(eventIndex);
   const initialEventIndexRef = useRef(eventIndex);
   const lastRoundKeyRef = useRef(roundKey);
   const preserveSceneOnRoundChangeRef = useRef(preserveSceneOnRoundChange);
@@ -304,7 +306,6 @@ export function ThreeGameView({
   const reportedSceneReadyRoundRef = useRef<string | undefined>(undefined);
   const tableFlipDelayTimeoutRef = useRef<number | undefined>(undefined);
   const tableFlipResetFrameRef = useRef<number | undefined>(undefined);
-  const didMountRef = useRef(false);
   const animatedTileHandoffsRef = useRef(new Map<string, () => void>());
   const discardPoseByTileIdRef = useRef(new Map<string, TilePose>());
   const renderedTilePoseByTileIdRef = useRef(new Map<string, TilePose>());
@@ -314,8 +315,6 @@ export function ThreeGameView({
   if (roundChanged) {
     lastRoundKeyRef.current = roundKey;
     initialEventIndexRef.current = eventIndex;
-    lastEventIndexRef.current = eventIndex;
-    didMountRef.current = false;
     discardPoseByTileIdRef.current.clear();
     renderedTilePoseByTileIdRef.current.clear();
   }
@@ -377,16 +376,14 @@ export function ThreeGameView({
   const isTerminalRevealEvent =
     currentEvent?.type === "winDeclared" ||
     currentEvent?.type === "drawDeclared";
-  const shouldAnimateEvent =
-    sceneVisible &&
-    didMountRef.current &&
-    eventIndex !== lastEventIndexRef.current;
-  const shouldAnimateInitialEvent =
-    sceneVisible &&
-    ((!tableFlipEnabled && eventIndex === initialEventIndexRef.current) ||
-      isTerminalRevealEvent);
+  // Keep the current animation alive across camera, overlay and resize updates.
   const animations =
-    shouldAnimateEvent || shouldAnimateInitialEvent ? layout.animations : [];
+    sceneVisible &&
+    (!tableFlipEnabled ||
+      eventIndex !== initialEventIndexRef.current ||
+      isTerminalRevealEvent)
+      ? layout.animations
+      : [];
   const renderedAnimations = animations.map((animation) => {
     if (animation.motion !== "claimToss") {
       return animation;
@@ -612,8 +609,6 @@ export function ThreeGameView({
       return;
     }
     setHasSceneBeenVisible(true);
-    didMountRef.current = true;
-    lastEventIndexRef.current = eventIndex;
     if (reportedSceneReadyRoundRef.current !== roundKey) {
       reportedSceneReadyRoundRef.current = roundKey;
       onSceneReady?.(roundKey);
@@ -867,6 +862,7 @@ export function ThreeGameView({
                     drawStaging={animation.drawStaging}
                     flipAxis={animation.flipAxis}
                     faceUp={animation.faceUp}
+                    timing={animation.timing}
                     motion={animation.motion}
                     handoffKey={
                       animation.flick
@@ -2312,6 +2308,7 @@ function DiscardPhysicsTile({
   );
   const didApplyFlickRef = useRef(false);
   const pendingFlickRef = useRef(flick);
+  const flightTime = useRef(0);
   const pendingHandoffKeyRef = useRef(handoffKey);
   const latestPlacementRef = useRef(placement);
   const initialPlacementRef = useRef(placement);
@@ -2330,10 +2327,8 @@ function DiscardPhysicsTile({
         meshGroupRef.current.visible = false;
       }
       didApplyFlickRef.current = false;
-      const timeout = window.setTimeout(() => {
-        setIsActive(true);
-      }, flick.delayMs);
-      return () => window.clearTimeout(timeout);
+      flightTime.current = 0;
+      return;
     }
 
     if (pendingFlickRef.current && !didApplyFlickRef.current) {
@@ -2358,7 +2353,13 @@ function DiscardPhysicsTile({
     return () => window.clearTimeout(timeout);
   }, [flick, handoffKey]);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
+    // Use the same frame clock for the approach and the physics handoff.
+    if (!isActive && flick) {
+      flightTime.current += delta;
+      if (flightTime.current >= flick.delayMs / 1000) setIsActive(true);
+      return;
+    }
     if (bodyRef.current && isActive) {
       const position = bodyRef.current.translation();
       const rotation = bodyRef.current.rotation();
@@ -2448,6 +2449,7 @@ function AnimatedTile({
   flipAxis,
   faceUp = true,
   motion = "arc",
+  timing,
   handoffKey,
   registerHandoff,
   onPoseChange,
@@ -2467,13 +2469,8 @@ function AnimatedTile({
   };
   flipAxis?: Vec3;
   faceUp?: boolean;
-  motion?:
-    | "arc"
-    | "drawConcealed"
-    | "discardToss"
-    | "claimToss"
-    | "knockdown"
-    | "flipReveal";
+  motion?: TileAnimation["motion"];
+  timing?: TileAnimation["timing"];
   handoffKey?: string;
   registerHandoff?: (
     handoffKey: string,
@@ -2516,17 +2513,42 @@ function AnimatedTile({
     );
   }, [from, fromRotation, motion]);
 
+  const { delay = 0, tempo = 1, lift = 0 } = timing ?? {};
+  const finished = useRef(false);
+  const shiftDuration = 0.22 * tempo;
   useFrame((_, delta) => {
+    if (finished.current) return;
+    if (motion === "adjust") {
+      elapsedRef.current += delta;
+      const t = smoothstep(
+        clamp01((elapsedRef.current - delay) / shiftDuration),
+      );
+      const pulse = timing?.consider
+        ? Math.sin(
+            Math.PI * clamp01(elapsedRef.current / considerationSeconds),
+          ) ** 2
+        : 0;
+      applyAnimatedTransform(
+        ref.current,
+        from,
+        to,
+        fromRotation,
+        toRotation,
+        t,
+        pulse * 0.09,
+      );
+      return;
+    }
     const holdSeconds = (via?.holdMs ?? 0) / 1000;
     const firstDuration =
       motion === "discardToss"
-        ? 0.46
+        ? discardFlightSeconds * tempo
         : motion === "claimToss"
-          ? 0.58
+          ? 0.58 * tempo
           : via
             ? 0.42
             : motion === "drawConcealed"
-              ? 0.46
+              ? 0.46 * tempo
               : motion === "knockdown"
                 ? 0.72
                 : 0.64;
@@ -2538,13 +2560,12 @@ function AnimatedTile({
           : motion === "drawConcealed"
             ? 0.38
             : 0;
-    const thirdDuration = 0;
     const drawBlendDuration = motion === "drawConcealed" ? 0.14 : 0;
     const totalDuration =
       firstDuration + holdSeconds + secondDuration - drawBlendDuration;
-    const fullDuration = totalDuration + thirdDuration;
+    const fullDuration = totalDuration + delay;
     elapsedRef.current = Math.min(elapsedRef.current + delta, fullDuration);
-    const elapsed = elapsedRef.current;
+    const elapsed = Math.max(0, elapsedRef.current - delay);
     if (
       motion === "drawConcealed" &&
       isDrawFaceHidden &&
@@ -2560,7 +2581,7 @@ function AnimatedTile({
       const settleStart = firstDuration - drawBlendDuration;
       if (elapsed <= settleStart) {
         const t = easeOutCubic(elapsed / firstDuration);
-        const arc = Math.sin(t * Math.PI) * 0.24;
+        const arc = Math.sin(t * Math.PI) * (0.24 + lift);
         applyDrawTransform(
           ref.current,
           from,
@@ -2585,7 +2606,7 @@ function AnimatedTile({
         );
         if (elapsed < firstDuration) {
           const approachT = easeOutCubic(elapsed / firstDuration);
-          const approachArc = Math.sin(approachT * Math.PI) * 0.24;
+          const approachArc = Math.sin(approachT * Math.PI) * (0.24 + lift);
           const approachPosition = drawPosition(
             from,
             staging,
@@ -2649,8 +2670,7 @@ function AnimatedTile({
     }
 
     if ((motion === "discardToss" || motion === "claimToss") && via) {
-      const duration = motion === "discardToss" ? 0.46 : 0.58;
-      const progress = clamp01(elapsed / duration);
+      const progress = clamp01(elapsed / firstDuration);
       const t =
         motion === "discardToss"
           ? easeOutCubic(progress)
@@ -2658,7 +2678,7 @@ function AnimatedTile({
       applyBezierAnimatedTransform(
         ref.current,
         from,
-        via.position,
+        [via.position[0], via.position[1] + 2 * lift, via.position[2]],
         to,
         fromRotation,
         toRotation,
@@ -2733,6 +2753,9 @@ function AnimatedTile({
   });
 
   useFrame(() => {
+    if (finished.current) return;
+    if (motion === "adjust" && elapsedRef.current >= delay + shiftDuration)
+      finished.current = true;
     const pose = groupTilePose(ref.current);
     if (pose) {
       onPoseChange?.(tile.id, pose);
