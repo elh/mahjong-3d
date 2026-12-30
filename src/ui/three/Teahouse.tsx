@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { sceneMode } from "../sceneMode";
 import { Incense } from "./Incense";
+import { type FilmGrain, withFilmGrain } from "./filmGrain";
 import {
   furnitureMaterial,
   glazedFurniture,
@@ -83,12 +84,16 @@ const fragmentShader = `
   }
 `;
 
+const filmShader = withFilmGrain(fragmentShader);
+
 export function Teahouse({
   preview,
   animate,
+  film,
 }: {
   preview: boolean;
   animate: boolean;
+  film?: FilmGrain;
 }) {
   const { scene } = useLoader(GLTFLoader, model);
   const texture = useLoader(THREE.TextureLoader, atlas);
@@ -103,8 +108,8 @@ export function Teahouse({
     return { target, lastView: new THREE.Matrix4() };
   }, [width, height, preview]);
   const uniforms = useMemo(
-    () => ({ room: { value: target.texture } }),
-    [target],
+    () => ({ room: { value: target.texture }, ...film?.uniforms }),
+    [target, film],
   );
   const view = useMemo(() => new THREE.Matrix4(), []);
   useEffect(() => () => interior.dispose(), [interior]);
@@ -128,7 +133,7 @@ export function Teahouse({
           depthWrite={false}
           toneMapped={false}
           vertexShader={vertexShader}
-          fragmentShader={fragmentShader}
+          fragmentShader={film ? filmShader : fragmentShader}
           uniforms={uniforms}
         />
       </mesh>

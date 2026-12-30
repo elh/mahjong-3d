@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { createTileSet } from "../../sim/tiles";
 import { tileImage } from "../tileImages";
+import { createFilmGrain } from "./filmGrain";
 import { sampleBreeze } from "./morningMaterials";
 import { cameraTarget, frameTableFlip, verticalFov } from "./tableCamera";
 import {
@@ -33,6 +34,27 @@ async function loadTeahouse() {
 }
 
 describe("Morning in Taipei", () => {
+  test("grain is centered and animates at 30 Hz without texture uploads", () => {
+    const film = createFilmGrain();
+    const texture = film.uniforms.filmNoise.value;
+    const offset = film.uniforms.filmOffset.value;
+    const version = texture.version;
+    const samples = texture.image.data as Uint8Array;
+    expect(samples.byteLength).toBe(65536);
+    expect(texture.format).toBe(THREE.RedFormat);
+    const mean = samples.reduce((sum, n) => sum + n, 0) / samples.length;
+    expect(Math.abs(mean - 127.5)).toBeLessThan(0.5);
+    for (let i = 0; i < 120; i++) {
+      const start = offset.clone();
+      film.update((i + 0.5) / 30);
+      expect(offset.equals(start)).toBe(true);
+      film.update((i + 1) / 30);
+      expect(offset.equals(start)).toBe(false);
+    }
+    expect(texture.version).toBe(version);
+    film.dispose();
+  });
+
   test("the room fits the viewport within its own full and preview pixel limits", () => {
     expect(roomTargetSize(1920, 1080, false)).toEqual({
       width: 1200,

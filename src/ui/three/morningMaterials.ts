@@ -1,5 +1,6 @@
 import { atlasColumns, atlasRows } from "./tileInstances";
 import * as THREE from "three";
+import { type FilmGrain, withFilmGrain } from "./filmGrain";
 
 export type DaylightSettings = {
   ambientIntensity: number;
@@ -100,9 +101,11 @@ export function morningMaterial(
   {
     seal = null,
     polished = true,
+    film,
   }: {
     seal?: THREE.Texture | null;
     polished?: boolean;
+    film?: FilmGrain;
   } = {},
 ) {
   const material = new THREE.MeshStandardMaterial({
@@ -114,7 +117,8 @@ export function morningMaterial(
     envMapIntensity: finish === "ivory" ? settings.handFaceFillIntensity : 0.2,
   });
   const tile = finish === "ivory";
-  material.customProgramCacheKey = () => `taipei-${finish}-${polished}`;
+  material.customProgramCacheKey = () =>
+    `taipei-${finish}-${polished}-${!!film}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.daylight = { value: sun };
     shader.uniforms.breeze = { value: breeze };
@@ -177,6 +181,10 @@ export function morningMaterial(
         `${finishing[finish]}
         #include <opaque_fragment>`,
       );
+    if (film) {
+      Object.assign(shader.uniforms, film.uniforms);
+      shader.fragmentShader = withFilmGrain(shader.fragmentShader);
+    }
   };
   return material;
 }

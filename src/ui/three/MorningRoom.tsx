@@ -10,6 +10,7 @@ import {
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
+import { createFilmGrain } from "./filmGrain";
 import {
   type DaylightSettings,
   morningMaterial,
@@ -87,6 +88,11 @@ export function MorningRoom({
   const bounce = useRef<THREE.DirectionalLight>(null);
   const elapsed = useRef(0);
   const breeze = useMemo(() => new THREE.Vector4(0, 0, 0, 1), []);
+  const film = useMemo(
+    () => (preview || sceneMode !== "teahouse" ? undefined : createFilmGrain()),
+    [preview],
+  );
+  useEffect(() => () => film?.dispose(), [film]);
   const finishes = useMemo(() => {
     for (const texture of [wool, maple]) {
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
@@ -96,14 +102,18 @@ export function MorningRoom({
     const materials = {
       tile: morningMaterial("ivory", settings, sun, breeze, atlas, {
         polished,
+        film,
       }),
-      felt: morningMaterial("baize", settings, sun, breeze, wool, { seal }),
-      rail: morningMaterial("maple", settings, sun, breeze, maple),
+      felt: morningMaterial("baize", settings, sun, breeze, wool, {
+        seal,
+        film,
+      }),
+      rail: morningMaterial("maple", settings, sun, breeze, maple, { film }),
     };
     if (settings.environment)
       for (const material of Object.values(materials)) material.envMap = probe;
     return materials;
-  }, [sun, breeze, atlas, polished, wool, maple, seal, probe, settings]);
+  }, [sun, breeze, atlas, polished, wool, maple, seal, probe, settings, film]);
   useEffect(
     () => () => {
       for (const material of Object.values(finishes)) material.dispose();
@@ -124,13 +134,14 @@ export function MorningRoom({
     if (animateDaylight && !preview) {
       elapsed.current += Math.min(delta, 0.1);
       sampleBreeze(elapsed.current, breeze);
+      film?.update(elapsed.current);
     }
   });
   return (
     <TableContext.Provider value={table}>
       <color attach="background" args={["#192521"]} />
       {sceneMode === "teahouse" ? (
-        <Teahouse preview={preview} animate={animateDaylight} />
+        <Teahouse preview={preview} animate={animateDaylight} film={film} />
       ) : null}
       <ambientLight color="#ffeedf" intensity={settings.ambientIntensity} />
       <hemisphereLight
