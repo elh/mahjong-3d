@@ -76,7 +76,7 @@ describe("Morning in Taipei", () => {
     const { scene } = await loadTeahouse();
     const source = (scene.getObjectByName("Teahouse") as THREE.Mesh).geometry;
     const originalCount = source.attributes.position.count;
-    const shell = slattedShell(source);
+    const { geometry: shell } = slattedShell(source);
     const { position, uv, color } = shell.attributes;
     expect(source.attributes.position.count).toBe(originalCount);
     expect(uv.count).toBe(position.count);
@@ -98,6 +98,39 @@ describe("Morning in Taipei", () => {
     expect(samples.max.x).toBeLessThan(0.5);
     expect(samples.min.y).toBeGreaterThan(2 / 3);
     expect(samples.max.y).toBeLessThan(5 / 6);
+  });
+
+  test("the window clears the full low orbit and regains its depth from inside", async () => {
+    const { scene } = await loadTeahouse();
+    const source = (scene.getObjectByName("Teahouse") as THREE.Mesh).geometry;
+    const shell = slattedShell(source);
+    const mesh = new THREE.Mesh(shell.geometry, new THREE.MeshBasicMaterial());
+    const ray = new THREE.Raycaster();
+    const eye = new THREE.Vector3();
+    const target = new THREE.Vector3(...cameraTarget);
+    const direction = new THREE.Vector3();
+    for (let degree = 0; degree < 360; degree++) {
+      eye
+        .setFromSphericalCoords(
+          10.4,
+          Math.PI / 2.35,
+          THREE.MathUtils.degToRad(degree),
+        )
+        .add(target);
+      shell.updateSlatVisibility(eye.z);
+      ray.set(eye, direction.copy(target).sub(eye).normalize());
+      ray.far = eye.distanceTo(target);
+      expect(ray.intersectObject(mesh)).toHaveLength(0);
+    }
+
+    // Within the bevels, keep all original panels but none of the relief.
+    shell.updateSlatVisibility(-8.03);
+    expect(shell.geometry.drawRange.count).toBe(source.index!.count);
+    shell.updateSlatVisibility(0);
+    ray.set(new THREE.Vector3(-1.71, 0, 0), new THREE.Vector3(0, 0, -1));
+    expect(ray.intersectObject(mesh)[0].distance).toBeCloseTo(7.957, 3);
+    mesh.material.dispose();
+    shell.geometry.dispose();
   });
 
   test("window highlights use the existing furniture mesh without modifying the cached bake", async () => {

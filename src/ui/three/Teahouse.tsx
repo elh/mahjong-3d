@@ -36,12 +36,16 @@ function bakedRoom(source: THREE.Group, texture: THREE.Texture) {
   // originals, so dispose only the two detailed geometries created here.
   const shell = slattedShell(roomGeometry(source, "Teahouse"));
   const props = glazedFurniture(roomGeometry(source, "Furniture"));
-  room.add(new THREE.Mesh(shell, plaster), new THREE.Mesh(props, furniture));
+  room.add(
+    new THREE.Mesh(shell.geometry, plaster),
+    new THREE.Mesh(props, furniture),
+  );
   return {
     room,
+    shell,
     tip: source.getObjectByName("IncenseTip")?.position,
     dispose() {
-      shell.dispose();
+      shell.geometry.dispose();
       props.dispose();
       plaster.dispose();
       furniture.dispose();
@@ -119,6 +123,7 @@ export function Teahouse({
     camera.updateMatrixWorld();
     view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     if (view.equals(lastView)) return;
+    interior.shell.updateSlatVisibility(camera.position.z);
     const previous = gl.getRenderTarget();
     gl.setRenderTarget(target);
     gl.render(interior.room, camera);

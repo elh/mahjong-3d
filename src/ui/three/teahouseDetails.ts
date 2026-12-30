@@ -24,18 +24,21 @@ export function slattedShell(source: THREE.BufferGeometry) {
   const positions = Array.from(source.attributes.position.array);
   const uvs = Array.from(source.attributes.uv.array);
   const indices = Array.from(source.getIndex()!.array);
+  const roomCount = indices.length;
   const colors: number[] = [];
   const ambient = source.attributes.color;
   for (let i = 0; i < ambient.count; i++) {
     colors.push(ambient.getX(i), ambient.getY(i), ambient.getZ(i));
   }
 
+  const wallZ = -8.1;
+  const slatDepth = 0.143;
   // Offset from the slat centre in atlas pixels, depth, grain sample, light.
   const profile = [
     [-4.45, 0, -3.2, 0.32],
     [-4.45, 0.124, -2.7, 0.76],
-    [-3.6, 0.143, -3.3, 1.55],
-    [3.6, 0.143, 3.3, 0.87],
+    [-3.6, slatDepth, -3.3, 1.55],
+    [3.6, slatDepth, 3.3, 0.87],
     [4.45, 0.124, 2.7, 0.52],
     [4.45, 0, 3.2, 0.25],
   ] as const;
@@ -55,7 +58,7 @@ export function slattedShell(source: THREE.BufferGeometry) {
           positions.push(
             ((center + offset - 384) * 16.2) / 764,
             3.55 - ((row - 2) * 8.1) / 380,
-            -8.1 + (flush ? 0 : depth),
+            wallZ + (flush ? 0 : depth),
           );
           uvs.push((center + grain) / 1536, (1536 + row) / 2304);
           colors.push(light, light * 0.976, light * 0.92);
@@ -77,7 +80,19 @@ export function slattedShell(source: THREE.BufferGeometry) {
   shell.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   shell.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   shell.setIndex(indices);
-  return shell;
+  const fullCount = indices.length;
+  return {
+    geometry: shell,
+    updateSlatVisibility(cameraZ: number) {
+      // The one-sided wall disappears from outside, but the slat sides
+      // can still face the camera. Skip the appended triangles as soon
+      // as the eye reaches the front of the wood, including inside it.
+      shell.setDrawRange(
+        0,
+        cameraZ > wallZ + slatDepth ? fullCount : roomCount,
+      );
+    },
+  };
 }
 
 // The baked furniture is one mesh in room coordinates. Classify its finishes
