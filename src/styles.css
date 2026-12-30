@@ -844,11 +844,18 @@ h3 {
   line-height: 24px;
 }
 
-.info-button {
+.info-popover-controls {
   position: fixed;
   right: 10px;
   top: 10px;
   z-index: 30;
+  display: flex;
+  gap: 8px;
+  opacity: 1;
+  transition: opacity 220ms ease;
+}
+
+.info-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -863,18 +870,9 @@ h3 {
   outline: 0;
 }
 
-.info-popover-controls {
-  opacity: 1;
-  transition: opacity 220ms ease;
-}
-
 .info-popover-controls.is-hidden {
   opacity: 0;
   pointer-events: none;
-}
-
-.auto-orbit-button {
-  right: 44px;
 }
 
 .mac-download-callout {
@@ -884,7 +882,7 @@ h3 {
   z-index: 30;
   display: inline-flex;
   align-items: center;
-  max-width: calc(100vw - 64px);
+  max-width: calc(100vw - 124px);
   min-height: 26px;
   padding: 3px 4px 3px 0;
   color: rgb(245 245 244 / 72%);
@@ -988,6 +986,11 @@ h3 {
   transition:
     background 160ms ease,
     color 160ms ease;
+}
+
+.sim-shell .info-button.is-paused {
+  color: #ffdf9e;
+  background: rgb(19 22 20 / 52%);
 }
 
 .sim-shell .info-button:hover,

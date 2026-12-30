@@ -5,6 +5,8 @@ Infinite 3D Taiwanese Mahjong made with React Three Fiber.
 Watch the idle sim [online](https://elh.github.io/mahjong-3d/) or as a
 [macOS screen saver](https://github.com/elh/mahjong-3d/releases/latest/download/Mahjong3D.dmg) (macOS 26 Tahoe only).
 
+On the web, press **Space** or use the top-right play/pause button to pause and resume. You can still drag to orbit and scroll to zoom while paused.
+
 [![screenshot](public/social-preview.png)](https://elh.github.io/mahjong-3d/)
 
 ## What It Does

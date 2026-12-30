@@ -88,6 +88,7 @@ Baseline bots should be legal and plausible, not optimal.
 - The 3D view must derive tile positions and animations from replay snapshots/events, not independent UI state.
 - Rapier physics is visual-only for discarded tiles; it must not feed back into rules or replay state.
 - Keep the Canvas/Rapier world stable during loading and stepping. Prefer loading overlays and cached assets over remounting the 3D scene.
+- The web simulator starts playing. Its play/pause button and Space shortcut freeze playback and auto-orbit while preserving manual orbit and zoom. Keep the controls visible while paused. Leave debug views and the screen saver independent of these controls.
 - Hidden debug/audio controls may exist behind explicit constants, but should not appear in the normal debug UI unless intentionally re-enabled.
 
 ## macOS Screen Saver Scope

@@ -226,6 +226,7 @@ type ThreeGameViewProps = {
   cameraUserControlled?: boolean;
   onCameraUserControlChange?: (isUserControlled: boolean) => void;
   renderPaused?: boolean;
+  playbackPaused?: boolean;
   renderDpr?: Dpr;
   shadowMapSize?: number;
   pointerControlsEnabled?: boolean;
@@ -258,6 +259,7 @@ export function ThreeGameView({
   cameraUserControlled,
   onCameraUserControlChange,
   renderPaused = false,
+  playbackPaused = false,
   renderDpr = [1, 1.75],
   shadowMapSize = 2048,
   pointerControlsEnabled = true,
@@ -374,7 +376,11 @@ export function ThreeGameView({
   const effectiveRenderPaused =
     renderPaused && (!allowInitialRenderWhilePaused || hasSceneBeenVisible);
   const canvasFrameloop =
-    screenSaverFrameDriver || effectiveRenderPaused ? "never" : "always";
+    screenSaverFrameDriver || effectiveRenderPaused
+      ? "never"
+      : playbackPaused
+        ? "demand"
+        : "always";
   const isTerminalRevealEvent =
     currentEvent?.type === "winDeclared" ||
     currentEvent?.type === "drawDeclared";
@@ -740,6 +746,7 @@ export function ThreeGameView({
           }
         }}
       >
+        {playbackPaused ? <PausedFrameClock /> : null}
         <CameraPresetSync
           preset={cameraPreset}
           orbit={simulatorMode && cameraAutoRotate && !isCameraUserControlled}
@@ -788,7 +795,9 @@ export function ThreeGameView({
                 numSolverIterations={tableFlipEnabled ? 10 : undefined}
                 numInternalPgsIterations={tableFlipEnabled ? 2 : undefined}
                 maxCcdSubsteps={tableFlipEnabled ? 4 : undefined}
-                paused={renderPaused || isTableFlipPhysicsPaused}
+                paused={
+                  renderPaused || playbackPaused || isTableFlipPhysicsPaused
+                }
               >
                 {tableFlipEnabled ? (
                   <FlipTable
@@ -1067,6 +1076,18 @@ function CameraPresetSync({
     camera.position.z = Math.cos(angle) * radius;
   }, -2);
 
+  return null;
+}
+
+// OrbitControls can still request frames for dragging and zooming. Give
+// those frames zero elapsed time so tiles, smoke and light stay frozen.
+// Fiber restarts its clock when the frame loop returns to "always".
+function PausedFrameClock() {
+  const clock = useThree((state) => state.clock);
+  const frameloop = useThree((state) => state.frameloop);
+  useLayoutEffect(() => {
+    if (frameloop === "demand") clock.stop();
+  }, [clock, frameloop]);
   return null;
 }
 

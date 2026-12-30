@@ -4,6 +4,8 @@ import {
   Download,
   Info,
   Orbit,
+  Pause,
+  Play,
   RefreshCw,
   SkipBack,
 } from "lucide-react";
@@ -47,6 +49,7 @@ import {
 } from "./ui/screenSaverSurface";
 import { TileGroup } from "./ui/TileGroup";
 import { useSimulationController } from "./ui/useSimulationController";
+import { useWebPlayback } from "./ui/useWebPlayback";
 
 declare const __DEBUG_MODE_ENABLED__: boolean;
 
@@ -645,11 +648,15 @@ function SimApp({
     runtimeOptions.tableFlipTransitionsEnabled && !prefersReducedMotion
       ? infiniteRoundFlipTransitionDelayMs()
       : 0;
-  const areOverlayControlsVisible = useScreenPointerActivity(
+  const { paused, togglePlayback, schedule } = useWebPlayback(
+    !runtimeOptions.isScreenSaver,
+  );
+  const pointerActive = useScreenPointerActivity(
     overlayControlsInactiveDelayMs,
     overlayControlsMouseLeaveDelayMs,
     !runtimeOptions.isScreenSaver,
   );
+  const hideControls = !pointerActive && !paused;
   const [isCameraUserControlled, setIsCameraUserControlled] = useState(false);
   const [isRoundTransitioning, setIsRoundTransitioning] = useState(false);
   const [revealedRoundKey, setRevealedRoundKey] = useState<string>();
@@ -760,33 +767,19 @@ function SimApp({
     if (remainingHoldMs === undefined) {
       return;
     }
-    let flipSettleTimeout: number | undefined;
-    let promoteTimeout: number | undefined;
-    const transitionTimeout = window.setTimeout(() => {
+    let cancelFlip: (() => void) | undefined;
+    const cancelHold = schedule(() => {
       if (flipDelayMs > 0) {
         setTableFlipTransitionKey(`${roundKey}:${eventIndex}`);
-      }
-      flipSettleTimeout = window.setTimeout(() => {
+        cancelFlip = schedule(() => setIsRoundTransitioning(true), flipDelayMs);
+      } else {
         setIsRoundTransitioning(true);
-        promoteTimeout = window.setTimeout(() => {
-          if (promoteQueuedRound()) {
-            terminalReachedAtRef.current = undefined;
-            setTableFlipTransitionKey(undefined);
-          } else {
-            setIsRoundTransitioning(false);
-          }
-        }, infiniteRoundSwapMs);
-      }, flipDelayMs);
+      }
     }, remainingHoldMs);
 
     return () => {
-      window.clearTimeout(transitionTimeout);
-      if (flipSettleTimeout !== undefined) {
-        window.clearTimeout(flipSettleTimeout);
-      }
-      if (promoteTimeout !== undefined) {
-        window.clearTimeout(promoteTimeout);
-      }
+      cancelHold();
+      cancelFlip?.();
     };
   }, [
     eventIndex,
@@ -796,8 +789,40 @@ function SimApp({
     runtimeOptions.isPlaybackActive,
     runtimeOptions.preloadEnabled,
     flipDelayMs,
-    promoteQueuedRound,
     roundKey,
+    schedule,
+  ]);
+
+  // Pausing during the fade reveals the final hand again. Give it a
+  // full fade on resume before replacing the table with the next round.
+  useEffect(() => {
+    if (
+      runtimeOptions.isScreenSaver ||
+      !runtimeOptions.isPlaybackActive ||
+      paused ||
+      !isRoundTransitioning ||
+      !isAtRoundEnd ||
+      !hasQueuedNextRound
+    ) {
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      if (promoteQueuedRound()) {
+        terminalReachedAtRef.current = undefined;
+        setTableFlipTransitionKey(undefined);
+      } else {
+        setIsRoundTransitioning(false);
+      }
+    }, infiniteRoundSwapMs);
+    return () => window.clearTimeout(timeout);
+  }, [
+    runtimeOptions.isScreenSaver,
+    runtimeOptions.isPlaybackActive,
+    paused,
+    isRoundTransitioning,
+    isAtRoundEnd,
+    hasQueuedNextRound,
+    promoteQueuedRound,
   ]);
 
   useEffect(() => {
@@ -944,22 +969,19 @@ function SimApp({
 
     const currentEvent = events[eventIndex];
     const delay = eventAutoAdvanceDelay(currentEvent, nextEvent);
-    const timeout = window.setTimeout(() => {
+    return schedule(() => {
       if (autoAdvanceMode === "immediate") {
         stepEventImmediate(1);
       } else {
         stepEvent(1);
       }
     }, delay);
-
-    return () => {
-      window.clearTimeout(timeout);
-    };
   }, [
     autoAdvanceMode,
     eventIndex,
     events,
     runtimeOptions.isScreenSaver,
+    schedule,
     stepEvent,
     stepEventImmediate,
   ]);
@@ -1067,7 +1089,7 @@ function SimApp({
           loading={isLoadingRound}
           simulatorMode
           cameraAutoRotate={
-            runtimeOptions.isSurfaceActive && !prefersReducedMotion
+            runtimeOptions.isSurfaceActive && !prefersReducedMotion && !paused
           }
           cameraUserControlled={
             runtimeOptions.isScreenSaver ? false : isCameraUserControlled
@@ -1076,6 +1098,7 @@ function SimApp({
             runtimeOptions.isScreenSaver ? undefined : setIsCameraUserControlled
           }
           renderPaused={renderPaused}
+          playbackPaused={paused}
           renderDpr={runtimeOptions.renderDpr}
           shadowMapSize={runtimeOptions.shadowMapSize}
           pointerControlsEnabled={!runtimeOptions.isScreenSaver}
@@ -1093,14 +1116,14 @@ function SimApp({
           tableFlipTransitionKey={
             flipDelayMs > 0 ? tableFlipTransitionKey : undefined
           }
-          sceneTransitionOverlayActive={isRoundTransitioning}
+          sceneTransitionOverlayActive={isRoundTransitioning && !paused}
           onSceneReady={handleSceneReady}
           onSceneRevealed={handleSceneRevealed}
         />
       </Suspense>
       {!runtimeOptions.isScreenSaver ? (
         <>
-          <MacDownloadCallout autoHide={!areOverlayControlsVisible} />
+          <MacDownloadCallout autoHide={hideControls} />
           <InfoPopover
             seed={roundKey}
             showSeed={debugRoutesEnabled}
@@ -1109,7 +1132,9 @@ function SimApp({
             ]}
             showAutoOrbitButton={isCameraUserControlled}
             onAutoOrbitButtonClick={() => setIsCameraUserControlled(false)}
-            autoHide={!areOverlayControlsVisible}
+            paused={paused}
+            onTogglePlayback={togglePlayback}
+            autoHide={hideControls}
           />
         </>
       ) : null}
@@ -1341,6 +1366,8 @@ function InfoPopover({
   showSeed = false,
   showAutoOrbitButton = false,
   onAutoOrbitButtonClick,
+  paused,
+  onTogglePlayback,
   autoHide = false,
 }: {
   seed: string;
@@ -1348,6 +1375,8 @@ function InfoPopover({
   showSeed?: boolean;
   showAutoOrbitButton?: boolean;
   onAutoOrbitButtonClick?: () => void;
+  paused?: boolean;
+  onTogglePlayback?: () => void;
   autoHide?: boolean;
 }) {
   const [isInfoOpen, setIsInfoOpen] = useState(false);
@@ -1355,6 +1384,8 @@ function InfoPopover({
   const infoButtonRef = useRef<HTMLButtonElement | null>(null);
   const infoModalRef = useRef<HTMLElement | null>(null);
   const shouldHideOverlay = autoHide && !isInfoOpen && !hasOverlayFocus;
+  const playbackLabel = paused ? "Play" : "Pause";
+  const PlaybackIcon = paused ? Play : Pause;
 
   useEffect(() => {
     if (!isInfoOpen) {
@@ -1408,6 +1439,22 @@ function InfoPopover({
           onClick={onAutoOrbitButtonClick}
         >
           <Orbit size={15} aria-hidden="true" />
+        </button>
+      )}
+      {onTogglePlayback && (
+        <button
+          type="button"
+          className={paused ? "info-button is-paused" : "info-button"}
+          aria-label={playbackLabel}
+          aria-keyshortcuts="Space"
+          title={`${playbackLabel} (Space)`}
+          onClick={(event) => {
+            // Pointer clicks should let the controls fade again after Play.
+            if (event.detail > 0) event.currentTarget.blur();
+            onTogglePlayback();
+          }}
+        >
+          <PlaybackIcon size={14} fill="currentColor" aria-hidden="true" />
         </button>
       )}
 
