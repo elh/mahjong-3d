@@ -3,16 +3,17 @@
  *
  * This strategy is intentionally shallow: it wins when possible, declares
  * available kongs, picks discards with a shanten-ish hand-shape heuristic,
- * considers live waits and visible tile exhaustion, and makes only simple
- * chow/pong/kong claim decisions. It does not score Taiwanese tai/fan, model
+ * considers visible tile exhaustion, and compares passing to the best legal
+ * discard after each chow or pong. It does not score Taiwanese tai/fan, model
  * opponents, read discard danger, search future draws, optimize seat/dealer
  * context, or adapt to house-rule variants.
  */
 import type { BotContext, LegalAction } from "../sim/actions";
 import { analyzeHand, evaluateDiscard } from "../sim/handAnalysis";
+import { canDiscardAfterClaim } from "../sim/legalActions";
 import type { Meld } from "../sim/state";
 import type { TileInstance } from "../sim/tiles";
-import { isFlower, tileKey } from "../sim/tiles";
+import { tileKey } from "../sim/tiles";
 import type { MahjongBot } from "./types";
 
 export function createBaselineBot(name = "Baseline Bot"): MahjongBot {
@@ -39,11 +40,27 @@ export function createBaselineBot(name = "Baseline Bot"): MahjongBot {
           action.type === "discard",
       );
       if (discardActions.length > 0) {
-        const discard = chooseDiscard(context);
-        return (
-          discardActions.find((action) => action.tileId === discard.id) ??
-          discardActions[0]
+        const legalIds = new Set(discardActions.map((action) => action.tileId));
+        const [best, other] = rankDiscards(
+          context.hand,
+          context.melds,
+          context.visibleTiles,
+          context.hand.filter((t) => legalIds.has(t.id)),
+          context.drawnTileId,
         );
+        if (!best) return discardActions[0];
+        // Preserve the runner-up for replay only when two different faces are close.
+        const close =
+          context.drawnTileId &&
+          context.drawnTileId !== best.tile.id &&
+          other &&
+          best.analysis.shanten === other.analysis.shanten &&
+          best.analysis.liveWaits - other.analysis.liveWaits <= 2;
+        return {
+          type: "discard",
+          tileId: best.tile.id,
+          ...(close ? { consideredTileId: other.tile.id } : {}),
+        };
       }
 
       const claim = chooseClaim(context);
@@ -70,49 +87,43 @@ export function createBaselineBots(): [
   ];
 }
 
-function chooseDiscard(context: BotContext): TileInstance {
-  const hand = context.hand;
-  const candidates = hand.filter((tile) => !isFlower(tile));
-  const visibleCounts = new Map<string, number>();
-  for (const tile of context.visibleTiles) {
-    visibleCounts.set(
-      tileKey(tile.kind),
-      (visibleCounts.get(tileKey(tile.kind)) ?? 0) + 1,
-    );
+function rankDiscards(
+  hand: TileInstance[],
+  melds: Meld[],
+  visibleTiles: TileInstance[],
+  candidates: TileInstance[],
+  drawnTileId?: string,
+) {
+  // Equivalent copies have the same value. Prefer returning a fresh draw
+  // directly over pulling an identical tile out of the sorted row.
+  const unique = new Map<string, TileInstance>();
+  for (const tile of candidates) {
+    const key = tileKey(tile.kind);
+    const prior = unique.get(key);
+    if (
+      !prior ||
+      tile.id === drawnTileId ||
+      (prior.id !== drawnTileId && tile.id < prior.id)
+    )
+      unique.set(key, tile);
   }
-  const handCounts = countTileKeys(candidates);
-
-  const scores = new Map(
-    candidates.map((tile) => [
-      tile.id,
-      {
-        analysis: evaluateDiscard(
-          hand,
-          context.melds,
-          context.visibleTiles,
-          tile,
-        ),
-        discardability: tileDiscardability(tile, visibleCounts, handCounts),
-        usefulness: tileUsefulness(tile, candidates, visibleCounts),
-      },
-    ]),
-  );
-
-  return [...candidates].sort((left, right) => {
-    const leftScore = scores.get(left.id);
-    const rightScore = scores.get(right.id);
-    if (!leftScore || !rightScore) {
-      return left.id.localeCompare(right.id);
-    }
-
-    return (
-      leftScore.analysis.shanten - rightScore.analysis.shanten ||
-      rightScore.analysis.liveWaits - leftScore.analysis.liveWaits ||
-      rightScore.discardability - leftScore.discardability ||
-      leftScore.usefulness - rightScore.usefulness ||
-      left.id.localeCompare(right.id)
+  const handCounts = countTileKeys(hand);
+  const visibleCounts = countTileKeys(visibleTiles);
+  return [...unique.values()]
+    .map((tile) => ({
+      tile,
+      analysis: evaluateDiscard(hand, melds, visibleTiles, tile),
+      discardability: tileDiscardability(tile, visibleCounts, handCounts),
+      usefulness: tileUsefulness(tile, hand, visibleCounts),
+    }))
+    .sort(
+      (left, right) =>
+        left.analysis.shanten - right.analysis.shanten ||
+        right.analysis.liveWaits - left.analysis.liveWaits ||
+        right.discardability - left.discardability ||
+        left.usefulness - right.usefulness ||
+        left.tile.id.localeCompare(right.tile.id),
     );
-  })[0];
 }
 
 function chooseClaim(
@@ -148,11 +159,10 @@ function chooseClaim(
     if (projected.analysis.shanten > current.shanten) {
       return false;
     }
-    if (
-      projected.analysis.shanten === current.shanten &&
-      projected.analysis.liveWaits < current.liveWaits
-    ) {
-      return false;
+    // Keep a hand closed on a tie. Only a kong gets an extra draw.
+    if (projected.analysis.shanten === current.shanten) {
+      const gain = projected.analysis.liveWaits - current.liveWaits;
+      if (gain < 0 || (gain === 0 && action.claim !== "kong")) return false;
     }
     if (action.claim === "kong") {
       return true;
@@ -201,17 +211,25 @@ function projectClaim(
 
   const consumedIds = new Set(consumed.map((tile) => tile.id));
   const hand = context.hand.filter((tile) => !consumedIds.has(tile.id));
-  const melds: Meld[] = [
-    ...context.melds,
-    {
-      type: action.claim,
-      tiles: [...consumed, claimed],
-    },
-  ];
-
-  return {
-    analysis: analyzeHand(hand, melds, [...context.visibleTiles, ...consumed]),
+  const meld: Meld = {
+    type: action.claim,
+    tiles:
+      action.claim === "chow"
+        ? [consumed[0], claimed, consumed[1]]
+        : [...consumed, claimed],
   };
+  const melds = [...context.melds, meld];
+  const visible = [...context.visibleTiles, ...consumed];
+  // Kongs get a replacement draw. A chow or pong commits us to discarding now.
+  if (action.claim === "kong")
+    return { analysis: analyzeHand(hand, melds, visible) };
+  const [best] = rankDiscards(
+    hand,
+    melds,
+    visible,
+    hand.filter((t) => canDiscardAfterClaim(t, meld)),
+  );
+  return best && { analysis: best.analysis };
 }
 
 function consumedTilesForClaim(

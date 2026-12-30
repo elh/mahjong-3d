@@ -44,6 +44,7 @@ export type GameEvent =
     })
   | (EventMeta & {
       type: "tileDiscarded";
+      consideredTileId?: string;
       player: PlayerId;
       tile: TileInstance;
       handCount: number;

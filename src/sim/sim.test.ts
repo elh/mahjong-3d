@@ -10,7 +10,7 @@ import {
 } from "./engine";
 import { analyzeHand, evaluateDiscard } from "./handAnalysis";
 import { validateBetweenTurns } from "./invariants";
-import { legalClaimActions } from "./legalActions";
+import { legalClaimActions, legalTurnActions } from "./legalActions";
 import { replayEvents } from "./replay";
 import { createSeededRng, shuffle } from "./rng";
 import type { RoundState } from "./state";
@@ -280,6 +280,90 @@ describe("bots", () => {
     });
   });
 
+  test("passes on a chow that loses improving tiles after the forced discard", () => {
+    const { state } = createInitialRound("forced-chow");
+    const p = state.players[1];
+    const pick = tilePicker();
+    const [discarded] = pick("c5", 1);
+    p.hand = ["c2", "c3", "c5", "c6", "c7", "c7", "c8"].flatMap((key) =>
+      pick(key, 1),
+    );
+    p.melds = ["b9", "d9", "c9"].map((key) => ({
+      type: "pong",
+      tiles: pick(key, 3),
+    }));
+    const legalActions = legalClaimActions(state, 1, 0, discarded);
+    expect(
+      legalActions.some((a) => a.type === "claim" && a.claim === "chow"),
+    ).toBe(true);
+    expect(
+      createBaselineBot().chooseAction({
+        player: 1,
+        hand: p.hand,
+        melds: p.melds,
+        legalActions,
+        wallCount: 42,
+        turn: 25,
+        visibleTiles: [...p.melds.flatMap((m) => m.tiles), discarded],
+      }),
+    ).toEqual({ type: "pass" });
+  });
+
+  test("keeps a four-copy wait instead of opening a chow for an equal wait", () => {
+    const { state } = createInitialRound("even-chow");
+    const p = state.players[1];
+    const pick = tilePicker();
+    const [nine] = pick("d9", 1);
+    // Calling 789 dots and discarding 2 dots would merely trade the 3-dot
+    // wait for the 5-dot wait. All four copies of each are still unaccounted for.
+    p.hand = [
+      "b4",
+      "b5",
+      "b6",
+      "c4",
+      "c5",
+      "c6",
+      "c9",
+      "c9",
+      "d2",
+      "d4",
+      "d6",
+      "d7",
+      "d8",
+    ].flatMap((key) => pick(key, 1));
+    p.melds = [{ type: "pong", tiles: pick("dragon-green", 3) }];
+    const legalActions = legalClaimActions(state, 1, 0, nine);
+    expect(
+      legalActions.some((a) => a.type === "claim" && a.claim === "chow"),
+    ).toBe(true);
+    expect(
+      createBaselineBot().chooseAction({
+        player: 1,
+        hand: p.hand,
+        melds: p.melds,
+        legalActions,
+        wallCount: 30,
+        turn: 28,
+        visibleTiles: [...p.melds[0].tiles, nine],
+      }),
+    ).toEqual({ type: "pass" });
+  });
+
+  test("returns the physical draw when discarding one of two identical copies", () => {
+    const hand = tilesByKinds([["c1", 2]]);
+    const action = createBaselineBot().chooseAction({
+      player: 0,
+      hand,
+      melds: [],
+      visibleTiles: [],
+      wallCount: 25,
+      turn: 42,
+      drawnTileId: hand[1].id,
+      legalActions: hand.map((t) => ({ type: "discard", tileId: t.id })),
+    });
+    expect(action).toEqual({ type: "discard", tileId: hand[1].id });
+  });
+
   test("baseline bot skips claimed kongs that reduce live waits", () => {
     const c5Tiles = tilesByKinds([["c5", 4]]);
     const hand = [
@@ -330,7 +414,10 @@ describe("Taiwanese rule expectations", () => {
   test("offers both pong and kong when holding three matching tiles", () => {
     const { state } = createInitialRound("pong-or-kong");
     const matchingTiles = tilesByKinds([["c5", 4]]);
-    state.players[1].hand = matchingTiles.slice(0, 3);
+    state.players[1].hand = [
+      ...matchingTiles.slice(0, 3),
+      ...tilesByKinds([["d2", 1]]),
+    ];
 
     const actions = legalClaimActions(state, 1, 0, matchingTiles[3]).filter(
       (action) => action.type === "claim",
@@ -346,6 +433,66 @@ describe("Taiwanese rule expectations", () => {
       claim: "kong",
       tileId: matchingTiles[3].id,
     });
+  });
+
+  test("a pong must leave a legal discard, even when a kong is possible", () => {
+    const { state } = createInitialRound("forced-return");
+    const matching = tilesByKinds([["c5", 4]]);
+    state.players[1].hand = matching.slice(0, 3);
+    const actions = legalClaimActions(state, 1, 0, matching[3]);
+    expect(
+      actions.filter((a) => a.type === "claim").map((a) => a.claim),
+    ).toEqual(["kong"]);
+    const [other] = tilesByKinds([["d5", 1]]);
+    state.players[1].hand = [matching[2], other];
+    expect(
+      legalTurnActions(state.players[1], {
+        type: "pong",
+        tiles: [matching[0], matching[3], matching[1]],
+      }),
+    ).toEqual([{ type: "discard", tileId: other.id }]);
+  });
+
+  test.each([
+    ["c2", "c3", "c4", "c5"],
+    ["c5", "c3", "c4", "c2"],
+  ])("chowing %s blocks either completion for just the next discard", (face, low, high, opposite) => {
+    const { state } = createInitialRound("chow-ends");
+    const [claimed, duplicate] = tilesByKinds([[face, 2]]);
+    const [a, b] = tilesByKinds([
+      [low, 1],
+      [high, 1],
+    ]);
+    const [end] = tilesByKinds([[opposite, 1]]);
+    const [other] = tilesByKinds([["d5", 1]]);
+    const player = state.players[1];
+    player.hand = [a, b, duplicate, end];
+    expect(
+      legalClaimActions(state, 1, 0, claimed).some(
+        (a) => a.type === "claim" && a.claim === "chow",
+      ),
+    ).toBe(false);
+    player.hand = [duplicate, end, other];
+    expect(
+      legalTurnActions(player, { type: "chow", tiles: [a, claimed, b] }),
+    ).toEqual([{ type: "discard", tileId: other.id }]);
+    expect(legalTurnActions(player)).toHaveLength(3);
+  });
+
+  test("a middle chow still allows discards beyond either end", () => {
+    const { state } = createInitialRound("chow-middle");
+    const tiles = tilesByKinds([
+      ["c2", 1],
+      ["c3", 1],
+      ["c4", 1],
+    ]);
+    state.players[1].hand = tilesByKinds([
+      ["c1", 1],
+      ["c5", 1],
+    ]);
+    expect(
+      legalTurnActions(state.players[1], { type: "chow", tiles }),
+    ).toHaveLength(2);
   });
 
   test("hand analysis counts live waits after an improving discard", () => {

@@ -4,6 +4,7 @@ import type { TileInstance } from "./tiles";
 
 export type DiscardAction = {
   type: "discard";
+  consideredTileId?: string;
   tileId: string;
 };
 
@@ -42,6 +43,7 @@ export type LegalAction =
   | PassAction;
 
 export type BotContext = {
+  drawnTileId?: string;
   player: PlayerId;
   legalActions: LegalAction[];
   visibleTiles: TileInstance[];

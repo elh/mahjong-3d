@@ -1,18 +1,42 @@
 import type { DeclareKongAction, LegalAction } from "./actions";
-import { nextPlayer, type PlayerId, type RoundState } from "./state";
+import { nextPlayer, type Meld, type PlayerId, type RoundState } from "./state";
 import { isFlower, sortTiles, tileKey, type TileInstance } from "./tiles";
 import { isWinningHand } from "./win";
 
+// A chow stores the claimed tile in the middle. Don't allow a player to
+// expose a sequence just to swap its end, or throw back the same face.
+export function canDiscardAfterClaim(tile: TileInstance, meld: Meld): boolean {
+  if (isFlower(tile)) return false;
+  const claimed = meld.tiles[1].kind;
+  if (tileKey(tile.kind) === tileKey(claimed)) return false;
+  if (
+    meld.type !== "chow" ||
+    tile.kind.category !== "suited" ||
+    claimed.category !== "suited" ||
+    tile.kind.suit !== claimed.suit
+  )
+    return true;
+  const low = meld.tiles[0].kind;
+  const high = meld.tiles[2].kind;
+  if (low.category !== "suited" || high.category !== "suited") return false;
+  return !(
+    (claimed.rank < low.rank && tile.kind.rank === high.rank + 1) ||
+    (claimed.rank > high.rank && tile.kind.rank === low.rank - 1)
+  );
+}
+
 export function legalTurnActions(
   player: RoundState["players"][number],
-  allowKongs: boolean,
+  afterClaim?: Meld,
 ): LegalAction[] {
   return [
-    ...(allowKongs
+    ...(!afterClaim
       ? [...concealedKongActions(player.hand), ...addedKongActions(player)]
       : []),
     ...player.hand
-      .filter((tile) => !isFlower(tile))
+      .filter((tile) =>
+        afterClaim ? canDiscardAfterClaim(tile, afterClaim) : !isFlower(tile),
+      )
       .map((tile) => ({
         type: "discard" as const,
         tileId: tile.id,
@@ -40,7 +64,13 @@ export function legalClaimActions(
   if (matching.length >= 3) {
     actions.push({ type: "claim", claim: "kong", tileId: discarded.id });
   }
-  if (matching.length >= 2) {
+  if (
+    matching.length >= 2 &&
+    player.hand.some(
+      (tile) =>
+        !isFlower(tile) && tileKey(tile.kind) !== tileKey(discarded.kind),
+    )
+  ) {
     actions.push({ type: "claim", claim: "pong", tileId: discarded.id });
   }
 
@@ -49,6 +79,13 @@ export function legalClaimActions(
     discarded.kind.category === "suited"
   ) {
     for (const chow of findChowOptions(player.hand, discarded)) {
+      const meld: Meld = { type: "chow", tiles: [chow[0], discarded, chow[1]] };
+      if (
+        !player.hand.some(
+          (tile) => !chow.includes(tile) && canDiscardAfterClaim(tile, meld),
+        )
+      )
+        continue;
       actions.push({
         type: "claim",
         claim: "chow",

@@ -68,7 +68,8 @@ Baseline bots should be legal and plausible, not optimal.
 - Win when legal.
 - Declare legal concealed kongs.
 - Rank discards using hand shape, shanten-ish progress, live waits, and visible tile counts.
-- Claim only with basic hand-shape justification; kongs are currently accepted.
+- Evaluate chow and pong after the mandatory discard and pass on ties. Exclude the claimed face and, on an end chow, the opposite sequence completion for that discard only. Kongs use a replacement draw.
+- A discard may record a close alternative for the viewer. This never changes tile ownership or exposes another hand to a bot.
 - Avoid deep search and opponent modeling until explicitly requested.
 - Keep bot implementation doc comments current when strategy assumptions or supported/unsupported behavior change.
 

@@ -247,7 +247,8 @@ function playTurn(
   const playerId = state.currentPlayer;
   const player = state.players[playerId];
   const mustDiscard = state.needsDiscard === playerId;
-  const canDeclareKong = state.discardSource !== "claim";
+  const afterClaim =
+    state.discardSource === "claim" ? player.melds.at(-1) : undefined;
   const needsReplacementDraw = state.needsReplacementDraw === playerId;
   let drawn: TileInstance | undefined;
 
@@ -286,15 +287,15 @@ function playTurn(
       break;
     }
 
-    const legalActions = legalTurnActions(player, canDeclareKong);
+    const legalActions = legalTurnActions(player, afterClaim);
     if (legalActions.length === 0) {
       endRound(state, events, "exhaustiveDraw");
       break;
     }
-    const action = chooseLegalAction(
-      bots[playerId],
-      botContext(state, playerId, legalActions),
-    );
+    const action = chooseLegalAction(bots[playerId], {
+      ...botContext(state, playerId, legalActions),
+      drawnTileId: drawn?.id,
+    });
 
     if (action.type === "declareKong") {
       if (action.kong === "added") {
@@ -323,10 +324,17 @@ function playTurn(
       );
     }
 
+    const considered =
+      action.type === "discard" ? action.consideredTileId : undefined;
     player.discards.push(discarded);
     events.push({
       ...eventMeta("turn", state.turn),
       type: "tileDiscarded",
+      ...(considered &&
+      considered !== discarded.id &&
+      legalActions.some((a) => a.type === "discard" && a.tileId === considered)
+        ? { consideredTileId: considered }
+        : {}),
       player: playerId,
       tile: discarded,
       handCount: player.hand.length,
