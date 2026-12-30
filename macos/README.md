@@ -67,6 +67,14 @@ handles:
 - On macOS 14 and newer, the extension sets `WKPreferences.inactiveSchedulingPolicy`
   to `.none` as a best-effort guard against WebKit suspending an attached screen
   saver web view.
+- ScreenSaverEngine can report the full-screen window as occluded while it is
+  on screen. On macOS 27.0.1, native ticks and WebGL draw calls continued at
+  30 Hz while the table and a plain HTML marker fell to 11–13 visible changes
+  per second after about 30 seconds. The extension disables WebKit's window
+  occlusion detection for full-screen views when the
+  [private setter](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/API/Cocoa/WKWebViewPrivate.h)
+  is available. It leaves previews alone. If WebKit drops this setter, the
+  native timer still runs with the default occlusion policy.
 - Full-screen web playback ignores `document.hidden` and transient inactive
   lifecycle signals because the host can report them while the renderer is
   still visible. Previews respect those signals; native frame delivery stops

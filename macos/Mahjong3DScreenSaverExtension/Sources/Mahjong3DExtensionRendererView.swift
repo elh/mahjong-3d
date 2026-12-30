@@ -177,6 +177,12 @@ final class Mahjong3DExtensionRendererView: ScreenSaverView, WKNavigationDelegat
         }
 
         let view = WKWebView(frame: bounds, configuration: configuration)
+        // The screen saver host can report a visible full-screen view as
+        // occluded. WebKit then slows painting even as native ticks continue.
+        // This setter is private, so keep the default policy if it goes away.
+        if !webPreview, view.responds(to: NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")) {
+            view.setValue(false, forKey: "windowOcclusionDetectionEnabled")
+        }
         view.autoresizingMask = [.width, .height]
         view.navigationDelegate = self
         view.setValue(false, forKey: "drawsBackground")
