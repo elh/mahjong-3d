@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["src/sim/simulationWorker.ts"],
+  "entry": ["src/sim/simulationWorker.ts", "src/capture.tsx"],
   "project": ["src/**/*.{ts,tsx}"],
   "ignoreExportsUsedInFile": true
 }

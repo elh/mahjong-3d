@@ -210,6 +210,7 @@ const defaultTableFlipDebugSettings: TableFlipDebugSettings = {
 };
 
 type ThreeGameViewProps = {
+  still?: { camera: CameraPreset; tiles: TilePlacement[] };
   replay: ReplayState;
   previousReplay: ReplayState | undefined;
   currentEvent: GameEvent | undefined;
@@ -240,6 +241,7 @@ type ThreeGameViewProps = {
 };
 
 export function ThreeGameView({
+  still,
   replay,
   previousReplay,
   currentEvent,
@@ -291,7 +293,8 @@ export function ThreeGameView({
   const [isTableFlipResetting, setIsTableFlipResetting] = useState(false);
   const [internalCameraUserControlled, setInternalCameraUserControlled] =
     useState(false);
-  const cameraPreset = useResponsiveCameraPreset();
+  const responsivePreset = useResponsiveCameraPreset();
+  const cameraPreset = still?.camera ?? responsivePreset;
   const lastEventIndexRef = useRef(eventIndex);
   const initialEventIndexRef = useRef(eventIndex);
   const lastRoundKeyRef = useRef(roundKey);
@@ -334,8 +337,15 @@ export function ThreeGameView({
   );
   const layout = useMemo(
     () =>
-      createThreeTableLayout(replay, currentEvent, previousReplay, nextEvent),
-    [replay, currentEvent, previousReplay, nextEvent],
+      still
+        ? { tiles: still.tiles, animations: [] }
+        : createThreeTableLayout(
+            replay,
+            currentEvent,
+            previousReplay,
+            nextEvent,
+          ),
+    [still, replay, currentEvent, previousReplay, nextEvent],
   );
   const requiredTileTextureUrls = useMemo(() => allTileImageUrls(), []);
   const tileFacesReady = useTileTexturesReady(requiredTileTextureUrls);
