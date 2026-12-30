@@ -68,6 +68,7 @@ export function MorningRoom({
   polished,
   flipping,
   preview,
+  shadowMapSize,
   animateDaylight,
 }: {
   children: ReactNode;
@@ -77,6 +78,7 @@ export function MorningRoom({
   polished: boolean;
   flipping: boolean;
   preview: boolean;
+  shadowMapSize: number;
   animateDaylight: boolean;
 }) {
   const { scene } = useLoader(GLTFLoader, modelUrl);
@@ -124,7 +126,6 @@ export function MorningRoom({
       sampleBreeze(elapsed.current, breeze);
     }
   });
-  const resolution = preview ? 1024 : 2048;
   return (
     <TableContext.Provider value={table}>
       <color attach="background" args={["#192521"]} />
@@ -142,7 +143,7 @@ export function MorningRoom({
         position={[settings.keyX, settings.keyY, settings.keyZ]}
         color="#ffde9e"
         intensity={settings.keyIntensity}
-        shadow-mapSize={[resolution, resolution]}
+        shadow-mapSize={[shadowMapSize, shadowMapSize]}
         shadow-camera-near={0.5}
         shadow-camera-far={18}
         shadow-camera-top={4}

@@ -30,6 +30,7 @@ describe("screen saver surface", () => {
         config: undefined,
         lifecycle: { active: true, preview: false },
         documentHidden: false,
+        viewportPixels: 3840 * 2160,
       }),
     ).toMatchObject({
       isScreenSaver: false,
@@ -42,6 +43,7 @@ describe("screen saver surface", () => {
       tableFlipTransitionsEnabled: false,
       nativeFrameDriverEnabled: false,
       renderDpr: [1, 1.75],
+      shadowMapSize: 2048,
     });
   });
 
@@ -75,17 +77,19 @@ describe("screen saver surface", () => {
       workerEnabled: false,
       tableFlipTransitionsEnabled: false,
       nativeFrameDriverEnabled: true,
-      renderDpr: [1, 1],
+      renderDpr: 1,
+      shadowMapSize: 1024,
     });
   });
 
-  test("uses the full-quality fullscreen screen saver profile", () => {
+  test("limits fullscreen screen saver resolution while keeping playback active", () => {
     const config = screenSaverSurfaceFromSearch("?surface=screensaver");
     expect(
       screenSaverRuntimeOptions({
         config,
         lifecycle: initialScreenSaverLifecycle(config),
         documentHidden: false,
+        viewportPixels: 1512 * 982,
       }),
     ).toMatchObject({
       isScreenSaver: true,
@@ -96,8 +100,25 @@ describe("screen saver surface", () => {
       workerEnabled: true,
       tableFlipTransitionsEnabled: false,
       nativeFrameDriverEnabled: true,
-      renderDpr: [1, 1.75],
+      renderDpr: 1,
+      shadowMapSize: 1024,
     });
+  });
+
+  test("bounds the saver drawing buffer across display sizes and rotations", () => {
+    const config = screenSaverSurfaceFromSearch("?surface=screensaver");
+    const scale = (width: number, height: number) =>
+      screenSaverRuntimeOptions({
+        config,
+        lifecycle: initialScreenSaverLifecycle(config),
+        documentHidden: true,
+        viewportPixels: width * height,
+      }).renderDpr;
+    expect(scale(0, 0)).toBe(1);
+    expect(scale(1920, 1080)).toBe(1);
+    expect(scale(3840, 2160)).toBe(0.5);
+    expect(scale(2160, 3840)).toBe(0.5);
+    expect(scale(3008, 1692)).toBeCloseTo(1920 / 3008);
   });
 
   test("bootstraps lifecycle from the native screen saver global", () => {

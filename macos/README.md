@@ -49,6 +49,10 @@ handles:
   `frameloop="never"` and calls `advance(timestampMs / 1000, true)`, converting
   milliseconds to seconds instead of relying on WebKit's animation scheduling
   ([PR #11](https://github.com/elh/mahjong-3d/pull/11)).
+- Each display can run its own renderer. To keep up with the 30 fps timer,
+  the saver draws at most one pixel per point and scales both axes down
+  proportionally above 1920 × 1080 pixels of total area. Its shadow map
+  is 1024 × 1024. The browser keeps its higher resolution settings.
 - Do not make screen saver visibility or playback depend on CSS animation or
   transition completion events. An inactive `WKWebView` can stall its normal
   animation/compositor scheduling even while the native frame bridge continues

@@ -227,6 +227,7 @@ type ThreeGameViewProps = {
   onCameraUserControlChange?: (isUserControlled: boolean) => void;
   renderPaused?: boolean;
   renderDpr?: Dpr;
+  shadowMapSize?: number;
   pointerControlsEnabled?: boolean;
   audioEnabled?: boolean;
   sceneReadyMode?: "raf" | "timer";
@@ -258,6 +259,7 @@ export function ThreeGameView({
   onCameraUserControlChange,
   renderPaused = false,
   renderDpr = [1, 1.75],
+  shadowMapSize = 2048,
   pointerControlsEnabled = true,
   audioEnabled = true,
   sceneReadyMode = "raf",
@@ -773,6 +775,7 @@ export function ThreeGameView({
               polished={visualDebug.enhancedTileMaterial}
               flipping={isTableFlipMotionActive}
               preview={screenSaverPreview}
+              shadowMapSize={shadowMapSize}
               animateDaylight={animateDaylight && !effectiveRenderPaused}
             >
               {!tableFlipEnabled || !isTableFlipMotionActive ? (

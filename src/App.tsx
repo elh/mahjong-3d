@@ -15,6 +15,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { GameEvent } from "./sim/events";
 import { replayEvents } from "./sim/replay";
@@ -611,6 +612,11 @@ function DebugApp() {
   );
 }
 
+function subscribeViewportResize(onResize: () => void) {
+  window.addEventListener("resize", onResize);
+  return () => window.removeEventListener("resize", onResize);
+}
+
 function SimApp({
   screenSaver,
 }: {
@@ -618,10 +624,14 @@ function SimApp({
 } = {}) {
   const screenSaverLifecycle = useScreenSaverLifecycle(screenSaver);
   const isDocumentHidden = useDocumentHidden();
+  const viewportPixels = useSyncExternalStore(subscribeViewportResize, () =>
+    screenSaver ? window.innerWidth * window.innerHeight : 0,
+  );
   const runtimeOptions = screenSaverRuntimeOptions({
     config: screenSaver,
     lifecycle: screenSaverLifecycle,
     documentHidden: isDocumentHidden,
+    viewportPixels,
   });
   const simulation = useSimulationController({
     syncSeedToUrl: false,
@@ -1067,6 +1077,7 @@ function SimApp({
           }
           renderPaused={renderPaused}
           renderDpr={runtimeOptions.renderDpr}
+          shadowMapSize={runtimeOptions.shadowMapSize}
           pointerControlsEnabled={!runtimeOptions.isScreenSaver}
           audioEnabled={!runtimeOptions.isScreenSaver}
           sceneReadyMode={runtimeOptions.isScreenSaver ? "timer" : "raf"}

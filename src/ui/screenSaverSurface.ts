@@ -20,7 +20,15 @@ export type ScreenSaverLifecycle = {
 
 export const screenSaverFrameEventName = "mahjong-screen-saver-frame";
 const defaultRenderDpr: [number, number] = [1, 1.75];
-const previewRenderDpr: [number, number] = [1, 1];
+const screenSaverPixelBudget = 1920 * 1080;
+
+// Each display can host a separate renderer. Use at most one pixel per point
+// and scale both axes equally if the viewport already exceeds the budget.
+function screenSaverDpr(viewportPixels: number): number {
+  return viewportPixels > screenSaverPixelBudget
+    ? Math.sqrt(screenSaverPixelBudget / viewportPixels)
+    : 1;
+}
 
 export type ScreenSaverFrameEventDetail = {
   timestampMs: number;
@@ -42,7 +50,8 @@ export type ScreenSaverRuntimeOptions = {
   workerEnabled: boolean;
   tableFlipTransitionsEnabled: boolean;
   nativeFrameDriverEnabled: boolean;
-  renderDpr: [number, number];
+  renderDpr: number | [number, number];
+  shadowMapSize: number;
 };
 
 export type NativeScreenSaverState = Partial<ScreenSaverLifecycle>;
@@ -112,10 +121,12 @@ export function screenSaverRuntimeOptions({
   config,
   lifecycle,
   documentHidden,
+  viewportPixels = 0,
 }: {
   config: ScreenSaverSurfaceConfig | undefined;
   lifecycle: ScreenSaverLifecycle;
   documentHidden: boolean;
+  viewportPixels?: number;
 }): ScreenSaverRuntimeOptions {
   const isScreenSaver = config !== undefined;
   const isPreview = isScreenSaver && lifecycle.preview;
@@ -136,7 +147,10 @@ export function screenSaverRuntimeOptions({
     workerEnabled: !isPreview,
     tableFlipTransitionsEnabled: sceneMode === "table-flip" && !isPreview,
     nativeFrameDriverEnabled: isScreenSaver,
-    renderDpr: isPreview ? previewRenderDpr : defaultRenderDpr,
+    renderDpr: isScreenSaver
+      ? screenSaverDpr(viewportPixels)
+      : defaultRenderDpr,
+    shadowMapSize: isScreenSaver ? 1024 : 2048,
   };
 }
 
